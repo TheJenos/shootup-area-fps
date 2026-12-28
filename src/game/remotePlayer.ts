@@ -3,7 +3,8 @@ import { gameFx } from './gfx/surfaceFx';
 import { NameTag } from './nameTag';
 import { PoseBuffer, RENDER_DELAY, type PoseSnap } from './poseBuffer';
 import { makeXrayMaterial, makeXrayMeshes } from './xray';
-import { GUNS, buildRemoteGun, remoteGunLength } from './guns';
+import { GUNS, buildRemoteGun } from './guns';
+import { GUN_HOLD, heldScale, type Curl, type HandHold } from './gunHold';
 import { buildKnifeModel } from './weapon';
 import { reach, setWorldQuaternion } from './ik';
 import { Ragdoll, type RagdollBones } from './ragdoll';
@@ -29,15 +30,34 @@ const SPINE_PITCH = 0.7;
 const HEAD_PITCH = 0.3;
 
 /*
- * Aim pose, layered over the walk/run animation with arm IK: the gun points exactly where the player
- * is looking. Normally it's held at the ready (stock low at the shoulder); aiming down sights brings it
- * up to the eye. Positions are in metres in the aim frame: forward along the look direction, up, right.
- * The rifle-sized guns are placed by the back of the stock; the pistol by its grip, out in front.
+ * Holding a gun, layered over the walk/run animation's legs and body. The gun is placed first, then both
+ * arms are solved to bring each hand to its place on it (gunHold.ts). It's held one of two ways:
+ *   aimed    pointing exactly where the player is looking: the butt in the shoulder, raised to the eye
+ *            when they aim down the sights. A pistol is held out in both hands.
+ *   carried  across the chest in both hands, muzzle up, while sprinting or sliding
+ * To hold a long gun the body stands side-on, left shoulder forward: the arms are too short to reach the
+ * fore-end square-on.
  */
-const READY_STOCK = { forward: 0.02, up: -0.18, right: -0.03 };
-const ADS_STOCK = { forward: 0.06, up: -0.07, right: 0.035 };
-const PISTOL_READY = { forward: 0.42, up: -0.28, right: -0.06 };
-const PISTOL_ADS = { forward: 0.5, up: -0.08, right: -0.02 };
+/** Where the butt goes, from the right shoulder joint, along the look direction / up / right (m) */
+const SHOULDER_POCKET = { forward: 0.075, up: 0.01, right: -0.025 };
+/** Further forward while aiming, to clear the jaw (m) */
+const CHEEK_FORWARD = 0.035;
+/** Where a pistol's grip goes, from between the shoulders; aiming, only `forward` is used (the rest lines up with the eye) */
+const PISTOL_READY = { forward: 0.36, up: -0.09, right: 0.02 };
+const PISTOL_ADS = 0.42;
+/** Which side of the eyes' middle the sights come up on (m) */
+const SIGHT_RIGHT = 0.07;
+/** Carried: where the grip is from between the shoulders, and which way the gun points (level forward, up, right) */
+const CARRY = {
+  long: { at: { forward: 0.22, up: -0.27, right: 0.13 }, point: { forward: 0.45, up: 0.55, right: -0.7 } },
+  pistol: { at: { forward: 0.27, up: -0.2, right: 0.04 }, point: { forward: 0.75, up: -0.45, right: -0.35 } },
+};
+/** How far the upper body turns side-on (rad): with a long gun aimed, with one carried, with a pistol */
+const BLADE = { long: 0.6, carry: 0.2, pistol: 0.1 };
+/** Aiming brings the head down to a long gun's sights: forward and over to the right (rad) */
+const CHEEK = { nod: 0.2, roll: 0.2 };
+/** A shot pushes the gun back (m) and up (rad), gone in about this long (ms) */
+const KICK = { back: 0.03, up: 0.05, ms: 70 };
 /** Where the eye is relative to the head bone: up the skull and a bit forward (m) */
 const EYE_UP = 0.09;
 const EYE_FORWARD = 0.08;
@@ -63,8 +83,14 @@ const _gunAt = new THREE.Vector3();
 const _handAt = new THREE.Vector3();
 const _offset = new THREE.Vector3();
 const _support = new THREE.Vector3();
+const _carryAt = new THREE.Vector3();
+const _mid = new THREE.Vector3();
 const _pole = new THREE.Vector3();
 const _gunQuat = new THREE.Quaternion();
+const _carryQuat = new THREE.Quaternion();
+const _supportQuat = new THREE.Quaternion();
+const _foreQuat = new THREE.Quaternion();
+const _wristRest = new THREE.Quaternion();
 const _q = new THREE.Quaternion();
 const _tmp = new THREE.Vector3();
 /** The pose sampled for this frame, as a vector */
@@ -91,7 +117,7 @@ const _grip = new THREE.Vector3();
 const _handQuat = new THREE.Quaternion();
 const _basis = new THREE.Matrix4();
 const _scale = new THREE.Vector3();
-const GUN_IN_HAND_INV = new THREE.Quaternion();
+const POLE_IN_HAND_INV = new THREE.Quaternion();
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
 
 // After we hit someone, trust our own damage estimate over slightly stale server updates for this long.
@@ -149,34 +175,37 @@ const protectMat = new THREE.MeshBasicMaterial({
   color: 0xffffff, transparent: true, opacity: 0.12, blending: THREE.AdditiveBlending, depthWrite: false,
 });
 
-// World forward / up expressed in the right-hand bone's local space, measured in the Idle pose.
-// Aligning the rifle with them makes it point ahead instead of along the fingers.
+// How a flag pole lies in the right fist: the way it points, and which way is "up" across it, in the hand
+// bone's space.
 const HAND_FORWARD = new THREE.Vector3(-0.89, 0.32, 0.31).normalize();
 const HAND_UP = new THREE.Vector3(-0.3, -0.95, 0.11).normalize();
-const GUN_IN_HAND = new THREE.Quaternion().setFromRotationMatrix(
+const POLE_IN_HAND = new THREE.Quaternion().setFromRotationMatrix(
   new THREE.Matrix4().makeBasis(
     new THREE.Vector3().crossVectors(HAND_UP, HAND_FORWARD).normalize(),
     HAND_UP,
     HAND_FORWARD,
   ),
 );
-/** The middle of the fist from the hand bone (m, in its axes): what's held (gun, flag pole) runs through it */
+/** The middle of the fist from the hand bone (m, in its axes): a flag pole runs through it */
 const PALM = new THREE.Vector3(0, 0.1, -0.03);
 /*
  * The model's fingers are straight, so a hand that holds something is curled into a fist: each joint
  * turns about the knuckle line (the hand bone's X, both hands; the palms face its -Z) by these angles
- * (rad), knuckle to tip. The thumb closes a little.
+ * (rad), knuckle to tip. The thumb closes less.
  */
 const CURL_AXIS = new THREE.Vector3(-1, 0, 0);
-const FIST = [1.3, 1.4, 1.0];
-const THUMB_CURL = [0.3, 0.5];
-// Grip in the palm, with most of the rifle in front of the hand.
-const GUN_OFFSET = PALM.clone().addScaledVector(HAND_FORWARD, 0.14);
+const FIST: Curl = [1.3, 1.4, 1.0];
+const THUMB_CURL = [0.75, 0.8];
 /** The head hitbox's centre from the head bone (m, in its axes): up the skull and a touch forward */
 const HEAD_HIT_OFFSET = new THREE.Vector3(0, 0.18, 0.02);
 /** The body's left in the model's space (it faces -Z): the axis legs, spine and head bend about */
 const MODEL_LEFT = new THREE.Vector3(-1, 0, 0);
-GUN_IN_HAND_INV.copy(GUN_IN_HAND).invert();
+const MODEL_UP = new THREE.Vector3(0, 1, 0);
+const MODEL_BACK = new THREE.Vector3(0, 0, 1);
+POLE_IN_HAND_INV.copy(POLE_IN_HAND).invert();
+
+/** 0 before `from`, 1 after `to`, easing between */
+const smooth = (x: number, from: number, to: number) => THREE.MathUtils.smoothstep(x, from, to);
 
 function angleLerp(a: number, b: number, t: number): number {
   let d = (b - a) % (Math.PI * 2);
@@ -205,6 +234,9 @@ export class RemotePlayer {
   private readonly mixer: THREE.AnimationMixer;
   private readonly actions: Record<Gait, THREE.AnimationAction>;
   private readonly spine: THREE.Object3D;
+  /** Hips to neck: the bones that share the side-on turn */
+  private readonly back: THREE.Object3D[];
+  private readonly neck: THREE.Object3D;
   private readonly hips: THREE.Object3D;
   private readonly thighs: THREE.Object3D[];
   private readonly shins: THREE.Object3D[];
@@ -235,7 +267,21 @@ export class RemotePlayer {
   /** PALM in the hand bone's units */
   private readonly palm = new THREE.Vector3();
   /** Finger joints of each hand (right, left): bind-pose rotation, CURL_AXIS in the joint's space, full-fist angle */
-  private readonly fists: { bone: THREE.Object3D; rest: THREE.Quaternion; axis: THREE.Vector3; angle: number }[][];
+  private readonly fists: { bone: THREE.Object3D; rest: THREE.Quaternion; axis: THREE.Vector3; finger: number; joint: number }[][];
+  /** The arm bones' bind-pose rotations (in `arms`' order): holding a gun, the arms are solved from these, not
+   *  from the animation, so they don't roll about as it swings them */
+  private readonly armRest: THREE.Quaternion[];
+  /** Metres per unit of the hand bones */
+  private readonly handScale: number;
+  /**
+   * The bones we turn on top of the animation, and how it had them. The mixer only writes what has changed
+   * since its last frame, so ours are put back first: on a bone the clip holds still, they'd add up.
+   */
+  private readonly posed: { bone: THREE.Object3D; animated: THREE.Quaternion }[];
+  /** How far the body is turned side-on now (rad) */
+  private bladeNow = 0;
+  /** How much the left hand is on the gun (0 while it throws, slashes or fetches a magazine) */
+  private leftOnGun = 1;
   private throwsSeen: number | undefined;
   /** Gun switch: the gun dips for a moment */
   private switchTime = -1;
@@ -270,7 +316,7 @@ export class RemotePlayer {
   private maxHp = 100;
   /** Ground velocity, smoothed (m/s), so a body keeps the momentum it died with */
   private readonly velocity = new THREE.Vector3();
-  /** 0..1 blend from the animation's arms to the aim pose, and from the ready pose to the sights */
+  /** 0..1: from carrying the gun to aiming it, and from the shoulder to the sights */
   private readyAmount = 1;
   private adsAmount = 0;
   /** The animation's arm rotations, kept to blend the aim pose over them */
@@ -371,6 +417,8 @@ export class RemotePlayer {
 
     const bones = (names: readonly string[]) => names.map((n) => bone(this.model, n));
     this.spine = bone(this.model, BONES.chest);
+    this.back = bones(BONES.back);
+    this.neck = bone(this.model, BONES.neck);
     this.hips = bone(this.model, BONES.body);
     this.thighs = bones(BONES.thighs);
     this.shins = bones(BONES.shins);
@@ -380,6 +428,9 @@ export class RemotePlayer {
     this.rightArm = bones(BONES.rightArm) as [THREE.Object3D, THREE.Object3D, THREE.Object3D];
     this.leftArm = bones(BONES.leftArm) as [THREE.Object3D, THREE.Object3D, THREE.Object3D];
     this.arms = [...this.rightArm, ...this.leftArm];
+    this.armRest = this.arms.map((b) => b.quaternion.clone());
+    this.posed = [...this.back, this.neck, this.head, ...this.thighs, ...this.shins, ...this.arms]
+      .map((b) => ({ bone: b, animated: b.quaternion.clone() }));
     this.ragdollBones = {
       hips: this.hips, chest: this.spine, head: this.head,
       lArm: this.leftArm[0], lFore: this.leftArm[1], lHand: this.leftArm[2],
@@ -393,13 +444,11 @@ export class RemotePlayer {
     // Things riding on bones are sized in metres: undo the skeleton's scale.
     const boneScale = (b: THREE.Object3D) => b.getWorldScale(_scale).x / this.model.getWorldScale(_tmp).x;
     const gun = this.gunHolder;
+    const handScale = this.handScale = boneScale(this.rightArm[2]);
     this.setGun(data.gun ?? 'rifle');
-    const handScale = boneScale(this.rightArm[2]);
     gun.scale.setScalar(1 / handScale);
-    gun.position.copy(GUN_OFFSET).divideScalar(handScale);
     this.palm.copy(PALM).divideScalar(handScale);
     this.fists = [BONES.rightFingers, BONES.leftFingers].map((hand) => hand.flatMap((chain, f) => {
-      const thumb = f === hand.length - 1;
       // The axis is the same line all along a finger, so in each joint's space it's the parent's, undone by the joint's rest turn.
       // (Each chain starts at the knuckle, under the finger's palm bone.)
       const palmBone = bone(this.model, chain[0]!).parent!;
@@ -407,10 +456,9 @@ export class RemotePlayer {
       return chain.map((name, j) => {
         const b = bone(this.model, name);
         axis.applyQuaternion(_q.copy(b.quaternion).invert());
-        return { bone: b, rest: b.quaternion.clone(), axis: axis.clone(), angle: (thumb ? THUMB_CURL : FIST)[j]! };
+        return { bone: b, rest: b.quaternion.clone(), axis: axis.clone(), finger: f, joint: j };
       });
     }));
-    gun.quaternion.copy(GUN_IN_HAND);
     this.rightArm[2].add(gun);
 
     this.bodyHit = new THREE.Mesh(bodyHitGeo, hitboxMat);
@@ -569,6 +617,11 @@ export class RemotePlayer {
       this.gunHolder.add(model);
     }
     for (const [k, m] of this.gunModels) m.visible = k === kind;
+    // Where the gun is from the hand that holds it: the hold (the hand from the gun) turned round.
+    const { at, turn, palm } = GUN_HOLD[kind].right;
+    this.gunHolder.quaternion.copy(turn).invert();
+    this.gunHolder.position.copy(at).multiplyScalar(-heldScale(kind)).applyQuaternion(this.gunHolder.quaternion)
+      .add(palm).divideScalar(this.handScale);
     if (this.xrayMaterial) this.buildGunXray();
   }
 
@@ -840,14 +893,15 @@ export class RemotePlayer {
     if (!this.alive) this.velocity.multiplyScalar(this.ragdoll ? 0 : 1);
     // Freeze the pose while falling over, so the body drops stiffly.
     this.mixer.timeScale = this.alive ? 1 : 0;
+    for (const { bone: b, animated } of this.posed) b.quaternion.copy(animated);
     this.mixer.update(dt);
+    for (const { bone: b, animated } of this.posed) animated.copy(b.quaternion);
+    this.turnSideOn(dt);
     // Lean the upper body to match where they're aiming (applied after the animation).
     this.bend(this.spine, -this.pitch * SPINE_PITCH);
     this.applyStance(dt);
     this.applyAim(dt);
-    // The right hand always holds the gun or the flag; the left grips the gun when it's up. A zombie's are claws.
-    this.curlFingers(0, this.zombie ? 0.45 : 1);
-    this.curlFingers(1, this.zombie ? 0.45 : this.carrying ? 0 : this.readyAmount);
+    this.closeHands();
 
     // Died while we were watching: the body goes limp as a ragdoll, starting from this pose.
     if (!this.alive && !this.ragdoll && this.fall < 1) {
@@ -926,36 +980,58 @@ export class RemotePlayer {
   }
 
   /**
-   * Point the gun where they're looking: the head takes the rest of the pitch, then both arms are
-   * solved with IK, the right hand holding the gun along the look direction and the left hand on
-   * its fore-end. Blended over the animation; off while sprinting, sliding or dead.
+   * Stand side-on to hold a long gun: the back turns, a share at each bone, and the neck and head turn
+   * back so they still face forward.
+   */
+  private turnSideOn(dt: number): void {
+    const pistol = this.gunNow === 'deagle';
+    const lerp = THREE.MathUtils.lerp;
+    if (this.alive) {
+      const target = this.carrying || this.zombie ? 0
+        : pistol ? BLADE.pistol : lerp(BLADE.carry, BLADE.long, this.readyAmount);
+      this.bladeNow += (target - this.bladeNow) * (1 - Math.exp(-14 * dt));
+    }
+    if (this.bladeNow < 0.001) return;
+    for (const b of this.back) this.bend(b, -this.bladeNow / this.back.length, MODEL_UP);
+    this.bend(this.neck, this.bladeNow * 0.4, MODEL_UP);
+    this.bend(this.head, this.bladeNow * 0.6, MODEL_UP);
+  }
+
+  /**
+   * Hold what they're holding. The head takes the rest of the look pitch; then the gun is placed (aimed
+   * where they're looking, or carried across the chest) and both arms are solved to put the hands on it.
    */
   private applyAim(dt: number): void {
-    const shooting = performance.now() - this.firedAt < SHOOT_HOLD_MS;
-    const ready = !this.alive ? 0
+    const sinceShot = performance.now() - this.firedAt;
+    const shooting = sinceShot < SHOOT_HOLD_MS;
+    const ready = !this.alive ? this.readyAmount
       : this.carrying || this.zombie || this.knifeTime >= 0 ? 1
         : this.aiming || shooting || (this.gait !== 'Run' && this.slideAmount < 0.5) ? 1 : 0;
     // Snap up fast for a strike or a shot (the first bullets shouldn't leave from the hip), ease otherwise.
     const speed = this.carrying || shooting ? 16 : READY_SPEED;
     this.readyAmount += (ready - this.readyAmount) * (1 - Math.exp(-speed * dt));
     this.adsAmount += ((this.aiming && this.alive ? 1 : 0) - this.adsAmount) * (1 - Math.exp(-ADS_SPEED * dt));
-    this.bend(this.head, -this.pitch * HEAD_PITCH);
+    // Crouching leans the back forward: the head stays level.
+    this.bend(this.head, -this.pitch * HEAD_PITCH - this.crouchAmount * CROUCH_POSE.lean);
+    if (this.adsAmount > 0.001 && this.gunNow !== 'deagle') {
+      this.bend(this.neck, CHEEK.nod * this.adsAmount);
+      this.bend(this.head, -CHEEK.nod * 0.5 * this.adsAmount);
+      this.bend(this.head, -CHEEK.roll * this.adsAmount, MODEL_BACK);
+    }
     this.flagSwingNow = 0;
     if (this.knifeTime >= 0) this.knifeTime = this.knifeTime + dt > KNIFE_LEN || !this.alive || this.carrying ? -1 : this.knifeTime + dt;
-    const w = this.readyAmount;
-    if (w < 0.01) {
+    // The body has gone limp: the ragdoll poses the arms.
+    if (this.ragdoll) {
       this.showKnife(false);
       return;
     }
+    const w = this.readyAmount;
 
     for (let i = 0; i < this.arms.length; i++) this.armAnim[i]!.copy(this.arms[i]!.quaternion);
     this.group.updateMatrixWorld(true);
 
-    // Reload: the gun dips and tilts while the support hand drops to the magazine and back.
     if (this.reloading) this.reloadTime += dt;
-    const reloadLen = GUNS[this.gunNow].reloadTime;
-    const reloadPhase = this.reloading ? Math.min(1, this.reloadTime / reloadLen) : 0;
-    const reloadDip = Math.sin(reloadPhase * Math.PI);
+    const reloadPhase = this.reloading ? Math.min(1, this.reloadTime / GUNS[this.gunNow].reloadTime) : 0;
     // Switch: a quick dip as the new gun comes up.
     if (this.switchTime >= 0) this.switchTime = this.switchTime + dt > SWITCH_LEN ? -1 : this.switchTime + dt;
     const switchDip = this.switchTime >= 0 ? Math.sin((this.switchTime / SWITCH_LEN) * Math.PI) : 0;
@@ -983,52 +1059,41 @@ export class RemotePlayer {
       return;
     }
 
-    // The gun lies along the look direction, upright (x = up × forward, i.e. to their left).
-    _basis.makeBasis(_offset.crossVectors(_up, _dir), _up, _dir);
-    _gunQuat.setFromRotationMatrix(_basis);
-    _handQuat.copy(_gunQuat).multiply(GUN_IN_HAND_INV);
-
-    const pistol = this.gunNow === 'deagle';
-    const length = remoteGunLength(this.gunNow);
-    const a = this.adsAmount;
-    const low = pistol ? PISTOL_READY : READY_STOCK;
-    const high = pistol ? PISTOL_ADS : ADS_STOCK;
-    const lerp = THREE.MathUtils.lerp;
-    // Anchor: the eye when aiming, the shoulder at the ready.
-    this.head.getWorldPosition(_anchor).addScaledVector(WORLD_UP, EYE_UP * this.headSized).addScaledVector(_dir, EYE_FORWARD * this.headSized);
-    this.rightArm[0].getWorldPosition(_gunAt);
-    _anchor.lerp(_gunAt, 1 - a);
-    _gunAt.copy(_anchor)
-      .addScaledVector(_dir, lerp(low.forward, high.forward, a) + (pistol ? 0 : length / 2) - 0.08 * reloadDip - 0.1 * switchDip)
-      .addScaledVector(_up, lerp(low.up, high.up, a) - 0.12 * reloadDip - 0.25 * switchDip)
-      .addScaledVector(_right, lerp(low.right, high.right, a));
-    if (reloadDip > 0 || switchDip > 0) {
-      // Tilt the gun down and roll it toward the body a little.
-      _q.setFromAxisAngle(_right, 0.45 * reloadDip + 0.6 * switchDip).multiply(_gunQuat);
-      _gunQuat.copy(_q);
-      _q.setFromAxisAngle(_dir, -0.5 * reloadDip);
-      _gunQuat.premultiply(_q);
-      _handQuat.copy(_gunQuat).multiply(GUN_IN_HAND_INV);
+    const hold = GUN_HOLD[this.gunNow];
+    const size = heldScale(this.gunNow);
+    this.placeGun(hold.butt, hold.right.at, hold.sight, size, w, shooting ? Math.exp(-sinceShot / KICK.ms) : 0);
+    // Reloading tips the gun up and rolls it over so the magazine faces the free hand; switching dips it.
+    const tipped = smooth(reloadPhase, 0, 0.12) * (1 - smooth(reloadPhase, 0.88, 1));
+    if (tipped > 0 || switchDip > 0) {
+      _tmp.copy(hold.right.at).multiplyScalar(size);
+      _gunAt.add(_offset.copy(_tmp).applyQuaternion(_gunQuat));
+      _gunQuat.premultiply(_q.setFromAxisAngle(_dir, 0.35 * tipped)).premultiply(_q.setFromAxisAngle(_right, 0.3 * tipped - 0.7 * switchDip));
+      // (About the grip, so the right hand stays put.)
+      _gunAt.sub(_offset.copy(_tmp).applyQuaternion(_gunQuat));
     }
 
-    // The hand sits where the gun's centre minus its offset in the palm puts it.
-    const hand = this.rightArm[2];
-    _offset.copy(GUN_OFFSET).applyQuaternion(_handQuat);
-    _handAt.copy(_gunAt).sub(_offset);
+    for (let i = 0; i < this.arms.length; i++) this.arms[i]!.quaternion.copy(this.armRest[i]!);
+    this.rightArm[0].updateMatrixWorld(true);
+    this.leftArm[0].updateMatrixWorld(true);
 
-    _pole.copy(_right).multiplyScalar(lerp(0.5, 1, a)).addScaledVector(WORLD_UP, -1);
-    reach(this.rightArm[0], this.rightArm[1], hand, _handAt, _pole);
-    setWorldQuaternion(hand, _handQuat);
+    this.wristOn(hold.right, size, _handAt, _handQuat);
+    _pole.copy(_right).multiplyScalar(THREE.MathUtils.lerp(0.45, 1.1, this.adsAmount)).addScaledVector(WORLD_UP, -1);
+    this.poseArm(0, _handAt, _handQuat, _pole, 1);
 
-    // Support hand under the fore-end (or wrapped round the pistol grip).
-    if (pistol) _support.copy(_handAt).addScaledVector(_right, -0.05).addScaledVector(_up, -0.02);
-    else _support.copy(_gunAt).addScaledVector(_dir, length * 0.22).addScaledVector(_up, -0.05);
-    if (reloadDip > 0) {
-      // Down to the magazine well (just under and behind the grip), then back up.
-      _support.lerp(
-        _tmp.copy(_handAt).addScaledVector(_up, -0.22).addScaledVector(_dir, pistol ? -0.02 : 0.08).addScaledVector(_right, -0.04),
-        reloadDip,
-      );
+    // The left hand holds the gun too, unless it has something else to do.
+    this.wristOn(hold.left, size, _support, _supportQuat);
+    let onGun = 1;
+    if (reloadPhase > 0 && reloadPhase < 1) {
+      // Off to the pouch on the belt for a magazine (or a round), up to the gun with it, and back for the next
+      const trips = reloadPhase * (hold.loads + 0.5);
+      const loading = trips >= hold.loads ? 1 : Math.abs(Math.cos(trips * Math.PI));
+      const back = smooth(trips, hold.loads + 0.15, hold.loads + 0.5);
+      this.wristOn(hold.mag, size, _handAt, _q);
+      _supportQuat.slerp(_q, Math.min(1, reloadPhase / 0.1) * (1 - back));
+      this.hips.getWorldPosition(_tmp).addScaledVector(_right, -0.24).addScaledVector(WORLD_UP, 0.12).addScaledVector(_fwd.set(_right.z, 0, -_right.x), 0.12);
+      _tmp.lerp(_handAt, loading);
+      _support.lerp(_tmp, smooth(reloadPhase, 0, 0.08) * (1 - back));
+      onGun = THREE.MathUtils.lerp(0.45 + 0.55 * loading, 1, back);
     }
     if (throwPhase >= 0) {
       // Wind up behind the head, then whip forward and down.
@@ -1039,6 +1104,7 @@ export class RemotePlayer {
       const fwd = _tmp.clone().addScaledVector(_dir, 0.7).addScaledVector(WORLD_UP, -0.1).addScaledVector(_right, -0.15);
       const target = release > 0 ? back.lerp(fwd, 1 - (1 - release) ** 2) : _support.clone().lerp(back, wind);
       _support.copy(target);
+      onGun = 0;
     }
     const knifePhase = this.knifeTime >= 0 ? this.knifeTime / KNIFE_LEN : -1;
     if (knifePhase >= 0) {
@@ -1051,12 +1117,82 @@ export class RemotePlayer {
       // In from the support grip, and back to it at the end.
       const blend = Math.min(1, knifePhase / 0.2, (1 - knifePhase) / 0.15);
       _support.lerp(at, blend);
+      onGun = 1 - blend;
     }
-    _pole.copy(_right).multiplyScalar(-0.6).addScaledVector(WORLD_UP, -1);
-    reach(this.leftArm[0], this.leftArm[1], this.leftArm[2], _support, _pole);
-
-    this.blendArms(6, w);
+    this.leftOnGun += (onGun - this.leftOnGun) * (1 - Math.exp(-20 * dt));
+    _pole.copy(_right).multiplyScalar(-0.45).addScaledVector(WORLD_UP, -1);
+    this.poseArm(3, _support, _supportQuat, _pole, this.leftOnGun);
     this.showKnife(knifePhase >= 0);
+  }
+
+  /**
+   * Where the gun goes (into _gunAt, _gunQuat: its model's origin and turn), from the aim frame applyAim
+   * just set. `aimed` 0..1 is from carried to aimed; `kick` 0..1 is how fresh the last shot is.
+   */
+  private placeGun(butt: THREE.Vector3 | null, grip: THREE.Vector3, sight: number, size: number, aimed: number, kick: number): void {
+    const a = this.adsAmount;
+    // x = forward × up, i.e. to their right; the guns point along -Z
+    _basis.makeBasis(_right, _up, _offset.copy(_dir).negate());
+    _gunQuat.setFromRotationMatrix(_basis);
+    if (kick > 0.01) _gunQuat.premultiply(_q.setFromAxisAngle(_right, KICK.up * kick));
+
+    this.rightArm[0].getWorldPosition(_tmp);
+    this.leftArm[0].getWorldPosition(_mid).add(_tmp).multiplyScalar(0.5);
+    // The part of the gun we place: the butt in the shoulder, or a pistol's grip out in front
+    const held = butt ?? grip;
+    if (butt) _anchor.copy(_tmp).addScaledVector(_dir, SHOULDER_POCKET.forward).addScaledVector(_up, SHOULDER_POCKET.up).addScaledVector(_right, SHOULDER_POCKET.right);
+    else _anchor.copy(_mid).addScaledVector(_dir, PISTOL_READY.forward).addScaledVector(_up, PISTOL_READY.up).addScaledVector(_right, PISTOL_READY.right);
+    if (a > 0.001) {
+      // Up to the eye: the sights on the eye's line, and as far forward as it was (a pistol goes further out).
+      this.head.getWorldPosition(_gunAt).addScaledVector(WORLD_UP, EYE_UP * this.headSized).addScaledVector(_dir, EYE_FORWARD * this.headSized)
+        .addScaledVector(_right, butt ? SIGHT_RIGHT * this.headSized : 0).addScaledVector(_up, (held.y - sight) * size);
+      const forward = butt ? _offset.copy(_anchor).sub(_gunAt).dot(_dir) + CHEEK_FORWARD : _offset.copy(_mid).sub(_gunAt).dot(_dir) + PISTOL_ADS;
+      _gunAt.addScaledVector(_dir, forward);
+      _anchor.lerp(_gunAt, a);
+    }
+    _gunAt.copy(_anchor).addScaledVector(_dir, -KICK.back * kick).sub(_offset.copy(held).multiplyScalar(size).applyQuaternion(_gunQuat));
+    if (aimed > 0.999) return;
+
+    // Carried: relative to the shoulders, which way they face (not where they look), swaying with the stride
+    const { at, point } = butt ? CARRY.long : CARRY.pistol;
+    const run = this.actions.Run;
+    const stride = (run.time / run.getClip().duration) * Math.PI * 2;
+    const sway = this.gait === 'Run' ? 1 : 0;
+    _fwd.set(_right.z, 0, -_right.x);
+    _carryAt.copy(_mid).addScaledVector(_fwd, at.forward).addScaledVector(WORLD_UP, at.up + Math.sin(stride * 2) * 0.012 * sway)
+      .addScaledVector(_right, at.right + Math.sin(stride) * 0.025 * sway);
+    _offset.copy(_fwd).multiplyScalar(-point.forward).addScaledVector(WORLD_UP, -point.up - Math.sin(stride) * 0.06 * sway).addScaledVector(_right, -point.right).normalize();
+    _tmp.crossVectors(WORLD_UP, _offset).normalize();
+    _basis.makeBasis(_tmp, _pole.crossVectors(_offset, _tmp), _offset);
+    _carryQuat.setFromRotationMatrix(_basis);
+    _carryAt.sub(_offset.copy(grip).multiplyScalar(size).applyQuaternion(_carryQuat));
+    _gunAt.lerp(_carryAt, 1 - aimed);
+    _gunQuat.slerp(_carryQuat, 1 - aimed);
+  }
+
+  /** The hand bone's place and turn (world) for a hold on the gun where placeGun has put it */
+  private wristOn(hold: HandHold, size: number, at: THREE.Vector3, turn: THREE.Quaternion): void {
+    turn.copy(_gunQuat).multiply(hold.turn);
+    at.copy(hold.at).multiplyScalar(size).applyQuaternion(_gunQuat).add(_gunAt).sub(_offset.copy(hold.palm).applyQuaternion(turn));
+  }
+
+  /**
+   * Bring a hand to `wrist` and turn it to `turn` (`amount` 0..1 of the way from in line with the forearm).
+   * @param first the arm's first bone in `arms`: 0 the right arm, 3 the left
+   */
+  private poseArm(first: 0 | 3, wrist: THREE.Vector3, turn: THREE.Quaternion, pole: THREE.Vector3, amount: number): void {
+    const [upper, fore, hand] = first === 0 ? this.rightArm : this.leftArm;
+    reach(upper, fore, hand, wrist, pole);
+    hand.getWorldQuaternion(_foreQuat).slerp(turn, amount);
+    // Share the wrist's twist with the forearm, as real ones do, or the cuff wrings like a rag.
+    fore.getWorldQuaternion(_q).invert().multiply(_foreQuat).multiply(_wristRest.copy(this.armRest[first + 2]!).invert());
+    _tmp.copy(hand.position).normalize();
+    let twist = 2 * Math.atan2(_tmp.x * _q.x + _tmp.y * _q.y + _tmp.z * _q.z, _q.w);
+    if (twist > Math.PI) twist -= Math.PI * 2;
+    else if (twist < -Math.PI) twist += Math.PI * 2;
+    fore.rotateOnAxis(_tmp, twist * 0.6);
+    fore.updateMatrixWorld(true);
+    setWorldQuaternion(hand, _foreQuat);
   }
 
   /**
@@ -1114,9 +1250,26 @@ export class RemotePlayer {
     }
   }
 
-  /** Close hand 0 (right) or 1 (left) into a fist, `amount` 0..1 of the way. */
-  private curlFingers(hand: number, amount: number): void {
-    for (const { bone: b, rest, axis, angle } of this.fists[hand]!) b.quaternion.copy(rest).multiply(_q.setFromAxisAngle(axis, angle * amount));
+  /** The fingers round what each hand holds: the gun, the flag's pole (right hand only), or nothing (a zombie's claws). */
+  private closeHands(): void {
+    if (this.zombie || this.carrying) {
+      this.curlFingers(0, FIST, FIST, this.zombie ? 0.45 : 1);
+      this.curlFingers(1, FIST, FIST, this.zombie ? 0.45 : 0);
+      return;
+    }
+    const { right, left } = GUN_HOLD[this.gunNow];
+    this.curlFingers(0, right.index, right.fingers, 1);
+    // The left lets go when they die; the knife is held in a fist.
+    if (this.knifeTime >= 0) this.curlFingers(1, FIST, FIST, 1);
+    else this.curlFingers(1, left.index, left.fingers, this.alive ? 0.4 + 0.6 * this.leftOnGun : 0.3);
+  }
+
+  /** Close hand 0 (right) or 1 (left), `amount` 0..1 of the way to the angles given. */
+  private curlFingers(hand: number, index: Curl, others: Curl, amount: number): void {
+    for (const { bone: b, rest, axis, finger, joint } of this.fists[hand]!) {
+      const angle = finger === 4 ? THUMB_CURL[joint]! : (finger === 0 ? index : others)[joint]!;
+      b.quaternion.copy(rest).multiply(_q.setFromAxisAngle(axis, angle * amount));
+    }
   }
 
   /** Blend the first `count` arm bones (right arm, then left) from the animation's pose to the one just set, by `w`. */
@@ -1163,7 +1316,7 @@ export class RemotePlayer {
     _gunAt.copy(WORLD_UP).multiplyScalar(Math.cos(lean)).addScaledVector(_fwd, Math.sin(lean));
     _support.copy(WORLD_UP).multiplyScalar(Math.sin(lean)).addScaledVector(_fwd, -Math.cos(lean));
     _basis.makeBasis(_offset.crossVectors(_support, _gunAt), _support, _gunAt);
-    _handQuat.setFromRotationMatrix(_basis).multiply(GUN_IN_HAND_INV);
+    _handQuat.setFromRotationMatrix(_basis).multiply(POLE_IN_HAND_INV);
 
     const hand = this.rightArm[2];
     _handAt.copy(_grip).sub(_offset.copy(PALM).applyQuaternion(_handQuat));
@@ -1174,11 +1327,11 @@ export class RemotePlayer {
 
   /**
    * Turn a bone about the body's left-right axis, whatever way the rig's bone axes point:
-   * + tips a leg's far end back and the spine and head forward.
+   * + tips a leg's far end back and the spine and head forward. (Or about another of the body's axes.)
    */
-  private bend(b: THREE.Object3D, angle: number): void {
+  private bend(b: THREE.Object3D, angle: number, about = MODEL_LEFT): void {
     this.model.getWorldQuaternion(_q);
-    _tmp.copy(MODEL_LEFT).applyQuaternion(_q);
+    _tmp.copy(about).applyQuaternion(_q);
     b.getWorldQuaternion(_q);
     b.rotateOnAxis(_tmp.applyQuaternion(_q.invert()), angle);
   }
@@ -1305,7 +1458,8 @@ export class RemotePlayer {
     this.knifeFlash = this.shotFlash = this.slideStarted = false;
     this.firedAt = -Infinity;
     this.flagSwingNow = this.swingAmount = 0;
-    this.readyAmount = 1;
+    this.readyAmount = this.leftOnGun = 1;
+    this.bladeNow = 0;
     this.adsAmount = this.crouchAmount = this.slideAmount = 0;
     this.stanceNow = data.stance ?? 'stand';
     this.setCarrying(false);

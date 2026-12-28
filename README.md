@@ -1084,6 +1084,7 @@ src/
                      senses.ts, hitscan.ts, brain.ts (skill, steering), botHost.ts (bots in a room),
                      ppo.ts (training), sim/ (headless arena + rollouts for training)
     remotePlayer.ts  other players' avatars + interpolation
+    gunHold.ts       where the hands go on each gun, for other players' avatars
     xray.ts          flat team-colour silhouette of teammates behind cover
     ramps.ts         sloped surfaces: height lookup, wedge geometry
     deployables.ts   smoke clouds and deployable barriers
@@ -1152,12 +1153,17 @@ model to face -Z, scales it to 1.73 m, keeps only those three clips, names the m
 player's colour, the `Visor` their colour in full, `Gear` and `Skin` stay as they are), and moves the feet, which
 are IK targets in the original rig, under the shins (re-baking their animation) so they follow the legs when the
 game bends them. Other players use it; the gun, hitboxes, aim pose, player-color tint and death fall are added in code
-(`src/game/remotePlayer.ts`). The aim pose is layered over the animation with two-bone arm IK
-(`src/game/ik.ts`): both hands hold the gun pointed exactly where the player is looking, at the ready
-normally and raised to the eye while they aim down sights (sent as `aim` with their pose), with the
-upper body and head taking the look pitch. Sprinting, sliding and dying drop the pose back to the
-animation. On top of that, reloading (sent as `rl`) drops the support hand to the magazine and tilts the
-gun, a throw (`th` counts up) swings the free arm over the head, and a gun switch dips the gun.
+(`src/game/remotePlayer.ts`).
+
+Each gun is held by its own grip, fore-end and butt, measured on its model (`src/game/gunHold.ts`). Every frame the
+gun is placed first, then two-bone arm IK (`src/game/ik.ts`) brings both hands to it, palms and fingers turned to
+fit. Aimed, it points exactly where the player is looking: a long gun with its butt in the shoulder and the body
+turned side-on (the arms are too short to reach the fore-end square-on), a pistol out in front in both hands.
+Aiming down sights (sent as `aim` with their pose) brings it up to the eye and the head down to it, and each shot
+kicks it back. Sprinting and sliding carry it across the chest, in both hands. The upper body and head take the
+look pitch. On top of that, reloading (sent as `rl`) tips the gun up while the left hand fetches a magazine from the
+belt (or shells, a few at a time), a throw (`th` counts up) swings the free arm over the head, and a gun switch dips
+the gun. `__tests__/gunHold.test.ts` checks that both hands stay on every gun in every stance.
 
 **Dead bodies are ragdolls** (`src/game/ragdoll.ts`, no physics engine). At the moment of death the main
 joints (hips, chest, head, shoulders, elbows, hands, hips, knees, feet) become Verlet particles that keep the
@@ -1167,7 +1173,7 @@ skate; each bone of the skinned model is then turned to follow its joints. The k
 from the killer (harder for the shotgun, sniper and grenades; headshots snap the head back), grenades throw
 bodies lying nearby, and MVP replays ragdoll their victims too. A body settles within a couple of seconds and
 stops simulating. To swap in another model, keep the clip names, list its bones in `BONES`
-(`src/game/character.ts`), and re-measure the rig constants at the top of `remotePlayer.ts` (`HAND_FORWARD` /
+(`src/game/character.ts`), and re-measure each `palm` in `gunHold.ts` and the rig constants at the top of `remotePlayer.ts` (`HAND_FORWARD` /
 `HAND_UP`, `PALM`, `CURL_AXIS` / `FIST` for the fists the hands close into, `HEAD_HIT_OFFSET`, `FOOT_REST`). Leg, spine and head bends turn about the body's
 left-right axis, so they don't depend on how the rig's bone axes point.
 

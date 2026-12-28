@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { viewFx } from './gfx/surfaceFx';
+import { heldScale } from './gunHold';
 import type { GunKind } from '../types';
 
 export * from './gunStats';
@@ -131,27 +132,11 @@ export function buildGunModel(kind: GunKind, firstPerson = true): GunModel {
   };
 }
 
-/** Other players hold a slightly smaller copy, so it fits the character's hands. */
-const REMOTE_SCALE = 0.85;
-
-/** Length of the gun in other players' hands (metres). */
-export const remoteGunLength = (kind: GunKind): number => GUN_LAYOUT[kind].length * REMOTE_SCALE;
-
-/**
- * The gun for another player's hands: +Z forward, origin on the bore halfway along, so the hand
- * (a fixed offset behind the centre) lands around the grip.
- */
+/** The gun for another player's hands: in the model's own space (see gunHold.ts), at the size they hold it. */
 export function buildRemoteGun(kind: GunKind): THREE.Group {
-  const layout = GUN_LAYOUT[kind];
   const group = new THREE.Group();
-  const inner = new THREE.Group();
-  inner.rotation.y = Math.PI;
-  inner.position.set(0, -layout.muzzle[1], 0).multiplyScalar(REMOTE_SCALE);
-  // Centre along the barrel: the muzzle is `length` in front of the back of the stock.
-  inner.position.z = (layout.muzzle[2] + layout.length / 2) * REMOTE_SCALE;
-  inner.scale.setScalar(REMOTE_SCALE);
-  group.add(inner);
-  if (meshes.has(kind)) inner.add(gunMesh(kind, false));
-  else waiting.push({ kind, group: inner, firstPerson: false });
+  group.scale.setScalar(heldScale(kind));
+  if (meshes.has(kind)) group.add(gunMesh(kind, false));
+  else waiting.push({ kind, group, firstPerson: false });
   return group;
 }

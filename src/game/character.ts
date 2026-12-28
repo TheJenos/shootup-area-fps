@@ -10,6 +10,9 @@ export const BONES = {
   /** Moves the whole body: the animations translate it, and the legs and upper body hang off it */
   body: 'Body',
   chest: 'Chest',
+  /** Waist to shoulders, which share a turn of the upper body */
+  back: ['Abdomen', 'Torso', 'Chest'],
+  neck: 'Neck',
   head: 'Head',
   rightArm: ['UpperArmR', 'LowerArmR', 'WristR'],
   leftArm: ['UpperArmL', 'LowerArmL', 'WristL'],
