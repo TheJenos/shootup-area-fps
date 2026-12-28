@@ -61,7 +61,7 @@ export const BOSS_EVERY = 5;
 /** It takes this many times over its health to kill a brute (its record can't hold more health than anyone's) */
 const BRUTE_TOUGHNESS = 3.5;
 /** Hardest any zombie's claws hit */
-const MAX_CLAW = 60;
+export const MAX_CLAW = 60;
 
 export const isBossWave = (wave: number): boolean => wave > 0 && wave % BOSS_EVERY === 0;
 

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { hazardTexture, wornMetalTexture } from './textures';
 import { BOMB_TIME, SITE_IDS, SITE_NAME, SITE_RADIUS, type BombPlacement, type Point } from './snd';
+import { itemMesh } from './itemModels';
+import { whenModels } from './modelFiles';
 import type { SiteId } from '../types';
 
 const SITE_COLOR = 0xffb020;
@@ -87,6 +89,16 @@ export class BombField {
     this.bomb.add(body, panel, this.light, this.beam);
     this.bomb.visible = false;
     this.add(this.bomb);
+    const unwait = whenModels('items', () => {
+      const model = itemMesh('bombcase', { size: 0.55 });
+      if (!model) return;
+      model.castShadow = true;
+      this.bomb.remove(body, panel);
+      this.bomb.add(model);
+      // (The light's own geometry sits this high on the plain case.)
+      this.light.position.y = new THREE.Box3().setFromObject(model).max.y - 0.25;
+    });
+    this.track({ dispose: unwait });
   }
 
   /** The defenders' sites this round (they move when the teams swap sides). */

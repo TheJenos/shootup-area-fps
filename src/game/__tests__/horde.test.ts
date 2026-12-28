@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BOSS_EVERY, MAX_SPITTERS, bossToughness, isBossWave, BREAK, FIRST_BREAK, MAX_ALIVE, SPAWN_MIN, maxAlive, newWave, phaseOf, pickSpawn, refereeCall, spawnInterval, waveSize, zombieFor, zombieHp, zombieName,
+  BOSS_EVERY, MAX_SPITTERS, bossToughness, isBossWave, BREAK, FIRST_BREAK, MAX_ALIVE, MAX_CLAW, SPAWN_MIN, maxAlive, newWave, phaseOf, pickSpawn, refereeCall, spawnInterval, waveSize, zombieFor, zombieHp, zombieName,
 } from '../horde';
 import { MAX_RECORD_HP } from '../zombies';
 import { baseRules, goalOf, normalizeRules, PRESETS } from '../rules';
@@ -41,8 +41,11 @@ describe('horde', () => {
     const late = Array.from({ length: 200 }, () => zombieFor(10, rand));
     expect(late.some((z) => z.runner)).toBe(true);
     expect(late.some((z) => !z.runner)).toBe(true);
-    expect(zombieFor(1).claw).toBeLessThan(zombieFor(10).claw);
-    expect(zombieFor(100).claw).toBeLessThanOrEqual(50);
+    const walker = () => 0.999;
+    expect(zombieFor(1, walker).claw).toBeLessThan(zombieFor(10, walker).claw);
+    const last = Array.from({ length: 200 }, () => zombieFor(100, rand));
+    expect(last.some((z) => z.kind === 'brute')).toBe(true);
+    expect(Math.max(...last.map((z) => z.claw))).toBeLessThanOrEqual(MAX_CLAW);
     expect(zombieName('runner')).toBe('Runner');
     expect(zombieName('walker').length).toBeLessThanOrEqual(16);
   });

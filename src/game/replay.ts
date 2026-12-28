@@ -460,7 +460,7 @@ export class ReplayDirector {
         sfx.playExplosion(0.8 / (1 + p.distanceTo(camera.position) / 12));
       } else if (e.kind === 'smoke') {
         const arc = simulateGrenade(fromArr(e.o), fromArr(e.v), colliders, 'smoke', terrainAt);
-        grenades.launch(`replay:${e.id}`, arc);
+        grenades.launch(`replay:${e.id}`, arc, 'smoke');
         smoke?.spawn(`replay:${e.id}`, arc.end);
       } else if (e.kind === 'flag') {
         this.flags[e.team] = e.placement;

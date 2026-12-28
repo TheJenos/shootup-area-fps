@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { FIRE_DAMAGE, FIRE_DURATION, FIRE_RADIUS, MINE_ARM, MINE_DURATION, TURRET_HP } from './abilities';
 import { ACID_DAMAGE, ACID_DURATION, ACID_RADIUS } from './zombies';
 import type { DeployableData, DeployableHit } from './deployables';
+import { itemMesh, muzzleOf } from './itemModels';
+import { modelParts } from './modelFiles';
 
 /*
  * World effects for the newer abilities: molotov fire patches, deployed turrets, land mines and
@@ -180,6 +182,8 @@ export interface Turret {
 }
 
 const TURRET_SIZE = { w: 0.7, h: 1.25, d: 0.7 };
+/** From the back of the turret's head to its muzzle, as a model (m) */
+const TURRET_GUN = 0.95;
 const metal = new THREE.MeshStandardMaterial({ color: 0x5c6670, metalness: 0.5, roughness: 0.5 });
 const dark = new THREE.MeshStandardMaterial({ color: 0x2a2f36, metalness: 0.4, roughness: 0.6 });
 const eye = new THREE.MeshBasicMaterial({ color: 0xff3b3b });
@@ -209,7 +213,9 @@ export class TurretField {
     const group = new THREE.Group();
     group.position.set(x, y, z);
     // Tripod and post
-    for (let i = 0; i < 3; i++) {
+    const base = itemMesh('turret-base', { size: 0.85 });
+    if (base) group.add(base);
+    for (let i = 0; i < 3 && !base; i++) {
       const a = (i / 3) * Math.PI * 2;
       const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.75, 6), dark);
       leg.position.set(Math.cos(a) * 0.22, 0.3, Math.sin(a) * 0.22);
@@ -219,18 +225,31 @@ export class TurretField {
     }
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.55, 8), metal);
     post.position.y = 0.6;
-    group.add(post);
+    if (!base) group.add(post);
     const head = new THREE.Group();
     head.position.y = 0.95;
-    const bodyMat = new THREE.MeshStandardMaterial({ color, metalness: 0.3, roughness: 0.5, emissive: 0xffffff, emissiveIntensity: 0 });
+    // (A model's shell is pale, so it takes the owner's colour too.)
+    const bodyMat = (modelParts('items', 'turret-head')?.[0]?.material ?? new THREE.MeshStandardMaterial({ metalness: 0.3, roughness: 0.5 })).clone();
+    bodyMat.color.set(color);
+    bodyMat.emissive.set(0xffffff);
+    bodyMat.emissiveIntensity = 0;
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.28, 0.5), bodyMat);
     const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.55, 8).rotateX(Math.PI / 2), dark);
     barrel.position.set(0, 0.02, -0.45);
     const light = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), eye);
     light.position.set(0.12, 0.08, -0.26);
-    head.add(body, barrel, light);
     const muzzle = new THREE.Object3D();
-    muzzle.position.set(0, 0.02, -0.74);
+    const gun = itemMesh('turret-head', { size: TURRET_GUN, material: bodyMat });
+    if (gun) {
+      // It turns about the post, its back a hand's breadth behind it.
+      const { max } = new THREE.Box3().setFromObject(gun);
+      gun.position.set(0, -0.12, 0.25 - max.z);
+      muzzle.position.copy(muzzleOf('turret-head')!).multiplyScalar(gun.scale.x).add(gun.position);
+      head.add(gun);
+    } else {
+      head.add(body, barrel, light);
+      muzzle.position.set(0, 0.02, -0.74);
+    }
     head.add(muzzle);
     const flash = new THREE.Mesh(
       new THREE.PlaneGeometry(0.3, 0.3),
@@ -328,9 +347,9 @@ export class TurretField {
     t.group.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh) return;
-      m.geometry.dispose();
+      if (!m.userData.shared) m.geometry.dispose();
       const mat = m.material as THREE.Material;
-      if (mat !== metal && mat !== dark && mat !== eye) mat.dispose();
+      if (mat !== metal && mat !== dark && mat !== eye && (!m.userData.shared || mat === t.bodyMat)) mat.dispose();
     });
     this.turrets.delete(id);
   }
@@ -380,7 +399,12 @@ export class MineField {
     body.receiveShadow = plate.receiveShadow = true;
     const light = new THREE.Mesh(blinkGeo, new THREE.MeshBasicMaterial({ color: 0xffb020 }));
     light.position.set(0.13, 0.08, 0);
-    group.add(body, plate, light);
+    const model = itemMesh('mine', { size: 0.46 });
+    if (model) {
+      model.receiveShadow = true;
+      light.position.y = new THREE.Box3().setFromObject(model).max.y;
+      group.add(model, light);
+    } else group.add(body, plate, light);
     this.scene.add(group);
     const armedAt = until - (MINE_DURATION - MINE_ARM) * 1000;
     this.mines.set(id, { id, owner, at: new THREE.Vector3(x, y, z), until, armedAt, group, light });

@@ -1,163 +1,97 @@
-# Arena FPS: next roadmap
+# Arena FPS: new 3D models
+
+## What changed while building (28 December 2026)
+
+- **No Meshy.** The user asked for a free or local way: everything was made on this Mac with TripoSG (MIT). No cost, no account.
+- **Cover is built in code** (`scripts/model-shapes.mjs`) after the concept pictures: generated crates and barrels came out crumpled, even at 1,000 triangles. The low concrete wall keeps its box.
+- **Triangles:** items 700 to 1,400 (not 500), cover 200 to 760. Files: items 330 KB, cover 107 KB, zombies 465 KB, bodies 290 KB; 1.2 MB together.
+- **The medkit is green** with a white cross: a red cross is a protected emblem, and red looked brown in the pickup's glow.
 
 ## Context
 
-You asked for ideas to improve the game, picked all four themes (Horde upgrade, squad play, Domination, progression), asked for a full roadmap, and said you play a mix of modes. The shooting, maps, bots and graphics are in good shape. What's thin is playing *together* (no way to point at things, choose the next map or save a teammate) and reasons to come back.
+You asked for model ideas and chose all four groups (zombies, items and gadgets, map props, player characters), made with AI, for up to about 2 MB of extra download.
 
-The audience is friends and Discord servers, so feel, robustness and first-run experience come before anti-cheat.
+Today every zombie is the soldier tinted green, pickups and gadgets are plain boxes and spheres, and crates, barrels and containers are textured boxes. Players all share one body.
 
-**How it's ordered:** things that help every mode first, then Horde, then the new mode, then progression. Each milestone is playable on its own, so you can stop or reorder after any of them.
+The goal is for each of these to be recognisable at a glance, without changing how anything plays: **hitboxes, map layouts, collisions and team colours stay as they are.**
 
-| # | Milestone | What players notice | Database rules deploy |
+## The ideas
+
+| Group | Models | Limit (triangles each) | File and size limit |
 |---|---|---|---|
-| 1 | Pings and comfort | Point things out; colour-blind colours; gentler flashbang | no |
-| 2 | Map vote and warm-up | Choose the next map; fresh start when a friend joins | no |
-| 3 | Horde: downed and revive | Save each other instead of sitting out | no |
-| 4 | Horde: special zombies | Brute, spitter, boss every 5 waves | no |
-| 5 | Domination | New mode with three zones | **yes** |
-| 6 | Emotes and leg damage | Wave, salute; leg shots hurt less | no |
-| 7 | Horde: points and shop | Spend kills between waves | no |
-| 8 | Progression | Levels, daily challenges, looks | **yes** |
-| 9 | Discord and gamepad | Avatars, invite button, controller | no |
+| **Zombies** | Walker (torn clothes; the runner shares it), Brute (huge arms and shoulders), Spitter (swollen throat and belly), Boss (bone plates, horns) | 4,000 | `zombies.glb`, 600 KB |
+| **Items** | Medkit, ammo box, shield cell, speed injector, dash thruster, lifesteal vial, cloak device, scanner, folding wall, frag, smoke, flashbang, molotov | 500 | `items.glb`, 300 KB (with gadgets) |
+| **Gadgets** | Turret (base and turning head as two parts), mine, bomb case | 1,000 | same file |
+| **Map props** | Barrel, crate, shipping container, sandbags, concrete barrier, pallets | 800 | `cover.glb`, 400 KB |
+| **Player bodies** | Scout (light, hood and goggles), Heavy (thick vest, full helmet); the current soldier stays the default | 5,000 | `bodies.glb`, 500 KB |
 
-## Rules for every milestone
+The limits add up to 1.8 MB. The build fails if a file goes over its limit.
 
-- **Keep `src/game/game.ts` from growing** (5,602 lines). Rules go in a pure file with unit tests, like `horde.ts`, `infection.ts` and `snd.ts`. Wiring goes in a small controller with a narrow `XxxApi` interface, like `BotHostApi` in `src/game/bot/botHost.ts`.
-- **Netcode stays as it is.** Each client owns its own player. The room owner referees through `net.mutateGame`, with `round` guards as in `refereeHorde()`. One-off actions are events (`OutgoingEvent` in `src/types.ts`, `net.sendEvent`).
-- **Every action needs three inputs:** a rebindable key (`ACTIONS` and `DEFAULT_BINDINGS` in `src/game/settings.ts`), a touch button (`src/ui/TouchControls.tsx`) and a hint (`src/game/hints.ts`). If a player's saved bindings already use a new default key, leave the new action unbound.
-- **Bots must cope** with each new mechanic. They get scripted goals; no retraining is planned.
+## How the models get made
 
----
+**Recommended service: Meshy.** Its API lets you set the triangle count and ask for a T-pose, which matches our skeleton's rest pose. Paid output is yours with commercial use included.
 
-## 1. Pings and comfort
+- **Trial on the free plan ($0):** 100 credits a month and 10 downloads, made with its "Lite" model. Output is CC BY 4.0, so anything we kept would need a credit.
+- **Then one month of Pro ($20 on 28 December, shown as a sale price; 1,000 credits):** needed for API access. About 28 models at roughly 15 credits each is about 420 credits, leaving room for around one retry each. The 15 is my reading of their price list; the first paid model confirms it.
 
-**Pings.** Middle-click or `G` marks what you're aiming at for teammates, for about 6 s.
-- New `src/game/pings.ts` (pure): type (`go`, `enemy`, `item`), expiry, one live ping per player, at most 3 in 5 s.
-- New event `ping {p, k}`. Receivers show it only when `isAlly(from)`; in free-for-all the action is off.
-- Draw with `src/game/objectiveMarkers.ts` (already has edge arrows and distance) and `src/game/minimap.ts`. Add a positional sound.
-- An `enemy` ping feeds teammate bots' `known` list in `GoalInput` (`src/game/bot/objective.ts`), so they respond.
+No generator is connected here, and this Mac has only about 3 GB free, too little to run one locally.
 
-**Comfort** (`settings.ts`, `src/ui/SettingsPanel.tsx`)
-- **Team colours:** Standard or Colour-blind friendly (orange and sky blue). Change `TEAM_INFO` in `src/game/modes.ts` in place, as `setFlagBases` does, then recolour what's already built. Search for hard-coded copies of the two hex values, including CSS.
-- **Soft flashbang:** fades to dark grey instead of white, same duration, so it's no advantage. On by default when reduced motion is on. Applied where `hud.update({ flash })` is set and in its CSS.
-- **Phones:** vibrate on being hit, a kill and dying (with a switch), and keep the screen awake during a match, asking again on `visibilitychange`. Both do nothing where unsupported.
+**Steps for each model**
+1. **Concept picture:** made locally with the image model already on this Mac. Plain background, one object, chunky low-poly shapes and flat colours. Characters are in a T-pose, with each area (uniform, gear, skin, visor) in its own strong colour.
+2. **Generate:** picture to textured GLB, saved in `assets-src/generated/` (already ignored by git).
+3. **Clean up** with a new `scripts/build-models.mjs`, modelled on `scripts/build-props.mjs`: reduce triangles, set size, facing and origin, turn the texture into flat colours, drop the texture, compress, check limits.
+4. **Look at it** in the game before accepting it. Two failed tries means using a free CC0 model instead (Quaternius Zombie Apocalypse Kit for zombies) or keeping today's shape.
 
-## 2. Map vote and warm-up
+The API key goes in `.env.local` (ignored by git) as `MESHY_API_KEY`, **never** with a `VITE_` prefix, which would put it in the public site. Prompts describe only the object: no names or project details.
 
-**Map vote.** The results screen offers three choices: same map, or one of two new ones.
-- `RoundEnd` gains `choices` (3 seeds) and `votes` (player id → index). `finishRound()` fills in `choices`.
-- Each vote is a `mutateGame` that also sets **`nextSeed` to the current leader**, so `requestNextRound()` and everything after it keep working. Ties go to the earlier choice. With no votes the first new map wins, as today.
-- Voting closes 3 s before the round changes, and only then does the next map start building. Raise `RESULTS_TIME` from 6 to 9 s so there's time when there's no MVP replay.
-- Cards use `src/ui/MapPreview.tsx`. Keys `1`–`3` vote while the mouse is captured; tap on touch.
-- Check that "same map" really resets: the round changes but the seed doesn't.
+## Stages
 
-**Warm-up.** When you're the only one in the room, bots included, the clock is held and nothing counts.
-- Pure `shouldWarmUp(mode, participants)`; Horde is excluded because it works solo.
-- `game.warm` is set by the owner. When a second participant joins, the owner starts a new round on the same seed, clearing scores and the clock.
-- **Risk:** many e2e specs seed a one-player room and then add a second. Seed `warm: false` in `e2e/support/db.ts` to opt out, and add one spec for warm-up itself.
+### 1. Trial: one item and one zombie
 
-## 3. Horde: downed and revive
+Medkit and Walker, through the whole process. The Walker tests the only real technical risk: fitting a generated body to our skeleton.
 
-At zero health in a live wave you go **down** instead of dying: you can crawl and look, but not shoot. A teammate holds `E` for 3 s to bring you back at 40% health. After 25 s you die and sit out the wave, as now.
+**Fitting bodies:** we don't use the service's own rig. The clean-up script lines the new body up with the soldier's T-pose and copies bone weights from the nearest points on the soldier's surface, using the skeleton in `Soldier.glb`. Walking, arm poses, death physics and hitboxes then keep working unchanged.
 
-- Pure rules in new `src/game/downed.ts`: `canGoDown(standing)`, bleed-out time, revive time and range.
-- The player record gains `down` (server time you bleed out) and stays `alive: true`, so the body remains.
-- In `takeDamage()`, branch before `die()`. Deaths, dropped loot and the kill event happen only on real death.
-- **Nobody else standing means no downed state**, so solo play is unchanged. `Survivors.alive` must count only those standing, so `refereeCall` still ends the round when everyone is down.
-- Reviving reuses the S&D hold-to-act code (`this.channel`). It sends a `revive` event and the downed player's own client applies it.
-- `waveCleared()` also lifts anyone who's down.
-- Zombies ignore downed players (filter before `pickPrey` in `src/game/bot/zombie.ts`), otherwise a revive is hopeless.
-- Bots go down too, and the nearest standing bot goes to revive (`holdsRole` in `objective.ts`; hold handled in `botHost.ts`).
-- Show a world marker with the time left, a lying pose in `src/game/remotePlayer.ts`, a red vignette, and a downed state in the scoreboard.
+**Go on only if** the Walker walks, crouches, reaches, swings and falls without tearing, and both look clearly better than now. I'll show you screenshots, and **you decide before paying for Pro.** If bodies fail but items work, stages 2 and 3 still go ahead, and zombies come from the CC0 kit.
 
-## 4. Horde: special zombies
+### 2. Items and gadgets
+- New `src/game/itemModels.ts`: loads `items.glb` once, following `loadGunModels()` in `src/game/guns.ts`, and hands out copies.
+- Use it in `src/game/pickups.ts` (`iconMesh`, `ammoMesh`), `grenades.ts` (thrown items), `fieldfx.ts` (turret and mine; keep the `head` and `muzzle` points) and `bombsites.ts`.
+- Pickups keep their coloured ring and beam, so people still find them the way they do now.
 
-| Kind | From wave | Behaviour |
-|---|---|---|
-| Brute | 4 | Slow, 1.25× size, about 4× health, heavy claws |
-| Spitter | 6 | Keeps its distance, lobs acid that leaves a small pool |
-| Boss | 5, 10, 15… | One per wave, 1.5× size, health grows with player count |
+### 3. Map props
+- **Only the drawing changes.** Boxes, collisions and bullets stay the same, so there's no `GENERATOR_VERSION` bump and old map codes still work.
+- Add an optional `look` to `MapBox` (`src/game/mapgen/types.ts`), set by `crate`, `barrels`, `container`, `sandbags`, `lowWall` and `pallets` in `mapgen/objects.ts`. It uses no random numbers and stays out of the map hash.
+- `addVisual()` in `src/game/world.ts` draws the model stretched to its box and tinted with the box's colour. Models must fill the box, so nobody gets shot through a gap or hits an invisible edge.
+- Repeated props are instanced, as in `src/game/props.ts`.
 
-- `HordeZombie` in `src/game/horde.ts` gains `kind`, `toughness` and `scale`; `zombieFor()` decides the mix. Cap spitters at 3 alive.
-- **Health:** records can't exceed 200 (`MAX_RECORD_HP`, enforced by the database rules). Keep that, and divide incoming damage by `toughness` in `BotHost.hurt()`. Health bars stay correct and no rules deploy is needed.
-- The player record gains `kind`, sent on every `bringOn()`, because bodies are reused as different zombies.
-- Scale the model and hitboxes together in `remotePlayer.ts`, the matching `hitPlayer()` in `src/game/bot/hitscan.ts`, and the kill cam. Keep the physics capsule normal-sized so big ones still fit the map's routes.
-- Acid reuses the molotov path (`ThrownEvent`, `pendingThrown`, `setOff`, `fieldfx.ts`) with a new `spit` type, green, with lower damage.
-- `HordeRecord` gains `boss: true` once it has spawned, so a change of room owner doesn't bring a second.
-- HUD: a boss health bar and an announcement. Add a growl per kind in `src/game/audio.ts`.
+### 4. Zombies
+- `src/game/character.ts` gains `loadZombies()`, called only for Horde and Infection.
+- `src/game/remotePlayer.ts` attaches each body to the existing skeleton and shows the right one in `setKind()` and `setColor()`. That covers bodies reused for another kind and Infection players who turn mid-round.
+- Keep the glowing eyes, each kind's tint and the size in `ZOMBIE_KINDS`. Infection uses the Walker.
 
-## 5. Domination
+### 5. Player bodies
+- Uniform, gear, skin and visor stay separate materials with the current names, so team colours, uniform patterns, helmet colours and the cloak keep working.
+- Add `body` as a fourth part of the look in `src/game/looks.ts` ("pattern.finish.helmet.body"). Older saved looks read as the soldier. It fits the database's 40-character limit, so no rules deploy.
+- Unlock by level: Scout at 9, Heavy at 16. Add the choice to `ProfilePanel.tsx` and `LookPreview.tsx`.
+- Bodies must have similar outlines, because everyone's hitbox is identical. Check the gun grip in `gunHold.ts` for each.
 
-Two teams fight over zones A, B and C. Each held zone pays 1 point every 5 s; first to 150 wins, 10-minute limit. Holding two of three wins in just over 6 minutes.
-
-- **Zones** (new `src/game/domination.ts`, pure): points at 25%, 50% and 75% of the length of the `main` route in `MapData.layout.routes`. The classic map has no layout, so space them between the two flags. Derived from existing map data like `bombSites()` in `snd.ts`, so **no `GENERATOR_VERSION` bump**.
-- **Capturing:** 5 s for one player, and faster with two or more. Both teams present pauses it.
-- **Record** `game/dom`: per zone the owner, capturing team, progress, rate and time of last change. Write only when that changes; clients work out progress in between. A `paidAt` time stops double pay when the room owner changes.
-- **Register the mode** by following every place that names `'hrd'`: `GameMode` in `types.ts`, `MODES` in `modes.ts`, presets, validation and goal text in `rules.ts`, `ModeEditor`, `ModeGrid`, `ModePicker`, `MapPreview`, `MatchSummary`, Discord presence in `game.ts`, and `e2e/support/db.ts`.
-- **Database rules:** add `dom` to both the lobby `mode` and `rules.base` checks, with cases in `scripts/test-rules.mjs`. **Deploy the rules before the client**, or creating a Domination room is refused.
-- **Showing it:** zone rings like the bomb sites (`src/game/bombsites.ts`), objective markers, minimap letters and an A/B/C strip in the HUD.
-- **Bots:** `domGoal()` in `objective.ts`. Spread out with `holdsRole`, prefer the nearest zone that isn't ours, and leave one defender when ahead.
-- **Map check:** add to `scripts/check-maps.ts` that all three zones are reachable, on open floor, and roughly equally far from both spawns.
-
-## 6. Emotes and leg damage
-
-- **Emotes:** hold `T` for a wheel of wave, salute, cheer and point. A new `emote` event; poses are layered on bones in `remotePlayer.ts` using the existing `posed` restore list. Moving or shooting cancels it. Others see it; you see a small icon.
-- **Leg damage:** 0.75× below the hips for guns. New `src/game/hitModel.ts` works from the height of the hit, shared by `weapon.ts` and `bot/hitscan.ts`, so it needs no new hitboxes and works while crouching. Headshots don't change.
-- Arms are left out: there's no separate arm hitbox, and 0.9× would be hard to notice.
-- Run `npm run eval:bots` before and after to confirm bot levels still rank correctly.
-
-## 7. Horde: points and shop
-
-- Earn points for damage, kills, revives and clearing waves. Kept by each client and saved through `src/game/session.ts`, so a reconnect keeps them. Reset each round.
-- During the break, `B` opens a panel (built from `MenuShell.tsx` pieces) with guns, abilities, armour and faster revive. Raise `BREAK` from 12 to 20 s, with a "ready" vote to skip.
-- The free heal and ammo refill between waves stays; the shop is extra, not a tax.
-- Prices and earnings are pure functions in new `src/game/shop.ts`. Bots don't shop.
-- Built after milestones 3 and 4 so prices are tuned against the real difficulty.
-
-## 8. Progression
-
-- **Levels** come from the existing leaderboard score plus bonus points from challenges, so current players start with the level they've earned.
-- **Daily challenges:** three a day, the same for everyone, picked from a pool using the UTC date as the seed (server time). Examples: 5 headshots, 2 captures, revive a teammate, reach wave 8. Counted from the existing round `stats` and `moments.ts`.
-- **Looks:** uniform patterns, gun finishes and helmet colours unlocked by level. Cosmetic only. **Team colour stays the dominant colour**, and zombies never get looks. The player record carries a small `look` id set, applied in `character.ts` and `guns.ts`.
-- **Storage:** new `profiles/{profileId}` holding `bonus`, `day`, `done` and `look`. It's separate because leaderboard entries reject extra fields. Uses the ids in `src/net/leaderboard.ts`. Rules cap how much one write can add.
-- New pure `src/game/progress.ts` and `src/net/profile.ts`. Shown in the lobby, with the level on the scoreboard and gains on the results screen.
-- Client-reported, like the leaderboard: fine among friends, not cheat-proof.
-
-## 9. Discord and gamepad
-
-- **Avatars** on the scoreboard and kill feed. `connectDiscord()` already receives the user; keep the avatar hash and fall back to the colour dot. This makes a player's Discord id visible to others in the room.
-- **Invite button** in the Discord lobby and pause menu, hidden when unavailable.
-- **Gamepad:** new `src/game/gamepad.ts`, read once per frame and fed into the same actions as keyboard and touch, with dead zone, look curve and light aim slowdown. Covers playing and pausing; menus stay mouse, touch or keyboard.
-- **Check first** in Discord's current docs: image loading from its CDN, the invite command's requirements, and whether the Activity frame permits gamepad and wake lock.
-
-## Left out
-
-Designed bomb sites (3.12 in the older roadmap), matchmaking, server-side anti-cheat and retraining the bots. None of them helps a group of friends as much as the above.
-
----
+### Every stage
+- If a file fails to load, today's shapes are used and the game still starts.
+- Update `public/credits.html` and the README's assets section.
 
 ## Verification
 
-**Every milestone**
-1. `npm run typecheck` and `npm test`, run in parallel. Each new pure file gets unit tests in `src/game/__tests__/`. `gear.test.ts` "lob a grenade" already fails now and then because of random spawns.
-2. A real match on the emulator (`npm run emulator` and `npm run dev:emu`) with two browser windows and bots. Console must be clean.
-3. Screenshots at 1280, 1920 and 2560 wide, plus a phone size.
-4. Only the e2e specs that cover the change. The full suite takes about 15 minutes, so I'll offer it rather than run it each time.
+1. **Build check:** size and triangle limits, expected model names, no textures, every body point weighted to a real bone.
+2. **Unit tests:** look strings (old and new), stand-in shapes when a file is missing, `look` boxes keep the same size. Typecheck and tests run in parallel.
+3. **Maps:** `npm run test:maps` must pass with `golden.json` **unchanged**.
+4. **Screenshots** before and after at 1280, 1920 and 2560 wide plus a phone: every item, every prop in each biome, each zombie walking, attacking and dead, each body holding all four guns in both teams' colours and in the colour-blind palette.
+5. **Speed:** frame time with 14 zombies, and on a full map with props, no worse than now beyond normal variation.
+6. **Browser tests for what changed:** `horde`, `combat`, `snd`, `killcam`, `profile`. I'll offer the full suite (about 15 minutes) at the end rather than run it each time.
 
-**By milestone**
+## Needs you
 
-| # | Extra checks |
-|---|---|
-| 1 | Ping reaches a teammate and not an enemy; both palettes in every team mode; `settings`, `touch` specs |
-| 2 | Two voters, a tie, no votes, owner leaving mid-vote; `round-clock`, `ffa-scoring`, `room-owner` specs |
-| 3 | Revive, bleed-out, everyone down, solo, wave cleared while down; `horde`, `snd` specs |
-| 4 | Boss wave with an owner change; frame time with 14 zombies; `horde`, `killcam` specs |
-| 5 | `npm run test:rules`, `npm run test:maps`; an all-bot match where zones change hands; new `domination` spec |
-| 6 | `npm run eval:bots` before and after; `combat` spec |
-| 7 | Reconnect keeps points; can't buy outside the break; `horde` spec |
-| 8 | `npm run test:rules`; day rollover; existing players keep their score; `leaderboard` spec |
-| 9 | Inside a real Discord Activity (needs you); `discord`, `touch` specs |
+- **Stage 1:** a free Meshy account. You upload the two pictures I prepare and download the results.
+- **After stage 1:** decide on Pro. If yes, add the key to `.env.local`. I'll tell you the credit cost before each batch.
 
-**Needs you:** `npm run deploy:rules` before releasing milestones 5 and 8, trying Horde balance with real people after 4 and 7, and testing in Discord for 9. I'll commit only when you ask.
-
-**First step once approved:** milestone 1, starting with pings.
+**First step once approved:** the two concept pictures and the clean-up script.

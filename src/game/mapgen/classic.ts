@@ -25,7 +25,7 @@ export const CLASSIC_SPAWNS: [number, number][] = spawnsFor(35, 17, 26, 34);
 export function classicMap(): MapData {
   const boxes: MapBox[] = [];
   const add = (x: number, z: number, w: number, h: number, d: number, color: number, surface: BoxSurface, y = 0) =>
-    boxes.push({ x, z, w, h, d, y, color, surface });
+    boxes.push({ x, z, w, h, d, y, color, surface, ...(surface === 'crate' ? { look: 'crate' as const } : {}) });
 
   add(0, 0, 6, 1.2, 6, 0x7d8597, 'concrete');
   add(1.8, 1.8, 1.4, 1, 1.4, 0xc28a4a, 'crate', 1.2);

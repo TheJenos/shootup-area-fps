@@ -155,6 +155,9 @@ test.describe('horde', () => {
     // Cleared: points for everyone (60 for the first wave, and whatever we'd done). Give Alice some more to spend.
     await db.patch(`rooms/${code}/game/horde`, { left: 0 });
     await waitForValue(`rooms/${code}/game/horde`, (h) => h?.wave === 2, 10_000);
+    // (Nobody killed the zombies already out, so they'd go on clawing at whoever is shopping.)
+    for (const p of [alice, bob]) await p.page.evaluate(() => (window as any).game.bots.removeNpcs());
+    await expect.poll(async () => zombiesIn(await db.get<Players>(`rooms/${code}/players`)).length).toBe(0);
     // (Plenty of time: the break itself is unit tested.)
     await db.patch(`rooms/${code}/game/horde`, { at: serverNow() + 90_000 });
     await expect.poll(async () => (await shop(bob)).points).toBe(60);

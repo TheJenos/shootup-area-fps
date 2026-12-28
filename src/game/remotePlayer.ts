@@ -16,6 +16,8 @@ import { TEAMS, TEAM_INFO } from './modes';
 import { shownColor } from './palette';
 import { HELMETS, STANDARD_LOOK, lookKey, parseLook, type FinishId, type Look } from './looks';
 import { patterned } from './patterns';
+import { hangBody, playerBody, zombieBody, type BodyRef } from './bodyModels';
+import { modelParts, whenModels } from './modelFiles';
 import { ZOMBIE_COLOR, ZOMBIE_KINDS } from './zombies';
 import { isDown } from './downed';
 import type { GunKind, PlayerState, Stance, Team, ZombieKind, EmoteKind } from '../types';
@@ -335,7 +337,7 @@ export class RemotePlayer {
   /** What they wear, and the parts of the body that show it (with the uniform as it came) */
   private look: Look = STANDARD_LOOK;
   private lookNow = lookKey(STANDARD_LOOK);
-  private readonly uniform: { mesh: THREE.Mesh; plain: THREE.BufferGeometry }[] = [];
+  private readonly uniform: { mesh: THREE.Mesh; plain: THREE.BufferGeometry; metres: boolean }[] = [];
   private gesture: EmoteDef | null = null;
   private gestureTime = 0;
   private kind: ZombieKind | null = null;
@@ -344,6 +346,12 @@ export class RemotePlayer {
   /** On the floor (Horde), waiting for someone to get them up */
   private down = false;
   private colorNow: string | undefined;
+  /** The soldier's meshes, and those of each other body they've had (hung on the same bones; one set is shown) */
+  private readonly ownBody: THREE.SkinnedMesh[] = [];
+  private readonly otherBodies = new Map<string, THREE.SkinnedMesh[]>();
+  private bodyNow = '';
+  /** Stops waiting for a body that's still loading */
+  private unwait: (() => void) | null = null;
   /** In the right hand: one model per gun they've held, only the current one shown */
   private gunHolder = new THREE.Group();
   private gunModels = new Map<GunKind, THREE.Group>();
@@ -414,18 +422,11 @@ export class RemotePlayer {
       mesh.castShadow = true;
       // Animated bounds don't match the bind pose, so never cull.
       mesh.frustumCulled = false;
+      this.ownBody.push(mesh);
       const mat = (mesh.material as THREE.MeshStandardMaterial).clone();
-      // Always on the transparent path (drawn solid at opacity 1): three.js compiles opaque
-      // materials to ignore opacity, so switching for the cloak would need a shader recompile.
-      // It costs next to nothing: the materials are single-sided (no back/front double pass) and
-      // keep writing depth, so it's the same draw calls, just drawn after the opaque scene.
-      mat.transparent = true;
-      mat.userData.baseColor = mat.color.clone();
-      // The rim fades with the rest of them when cloaked: it's part of the colour the opacity scales.
-      gameFx.add(mat, mat.name === 'Skin' ? { subsurface: 'skin', rim: 0.3 } : mat.name === 'Visor' ? {} : { rim: 0.45 });
+      this.prepare(mat);
       mesh.material = mat;
-      this.materials.push(mat);
-      if (mat.name === 'Uniform') this.uniform.push({ mesh, plain: mesh.geometry });
+      if (mat.name === 'Uniform') this.uniform.push({ mesh, plain: mesh.geometry, metres: false });
       // The head's gear is the helmet (each part of the model is its own mesh, with its own material).
       if (mat.name === 'Gear' && /^Swat_Head/.test(mesh.name)) mat.userData.helmet = true;
     });
@@ -1508,6 +1509,56 @@ export class RemotePlayer {
     return true;
   }
 
+  /** Sets up one of this body's own materials: ready to fade, with a rim of light, painted by setColor */
+  private prepare(mat: THREE.MeshStandardMaterial): void {
+    // Always on the transparent path (drawn solid at opacity 1): three.js compiles opaque
+    // materials to ignore opacity, so switching for the cloak would need a shader recompile.
+    // It costs next to nothing: the materials are single-sided (no back/front double pass) and
+    // keep writing depth, so it's the same draw calls, just drawn after the opaque scene.
+    mat.transparent = true;
+    mat.userData.baseColor = mat.color.clone();
+    // The rim fades with the rest of them when cloaked: it's part of the colour the opacity scales.
+    gameFx.add(mat, mat.name === 'Skin' ? { subsurface: 'skin', rim: 0.3 } : mat.name === 'Visor' ? {} : { rim: 0.45 });
+    this.materials.push(mat);
+  }
+
+  /**
+   * Into another body, or back into the soldier's (null). Each is made on first need, on the same bones. One
+   * that's still loading is put on (and painted) when it's here: until then they stay the soldier.
+   */
+  private dressAs(body: BodyRef | null): void {
+    this.unwait?.();
+    this.unwait = null;
+    if (body && !modelParts(body.file, body.id)) {
+      this.unwait = whenModels(body.file, () => this.repaint());
+      body = null;
+    }
+    const key = body ? `${body.file}/${body.id}` : '';
+    if (key === this.bodyNow) return;
+    this.bodyNow = key;
+    let worn = body ? this.otherBodies.get(key) : this.ownBody;
+    if (!worn) {
+      worn = hangBody(body!, this.ownBody[0]!, this.model);
+      for (const mesh of worn) {
+        const mat = mesh.material as THREE.MeshStandardMaterial;
+        if (body!.file === 'zombies') mat.userData.zombie = true;
+        if (mat.name === 'Helmet') mat.userData.helmet = true;
+        this.prepare(mat);
+        if (mat.name === 'Uniform' && body!.file === 'bodies') this.uniform.push({ mesh, plain: mesh.geometry, metres: true });
+      }
+      this.otherBodies.set(key, worn);
+    }
+    for (const mesh of [this.ownBody, ...this.otherBodies.values()].flat()) mesh.visible = worn.includes(mesh);
+    // Silhouettes through walls are copies of the body: made again from this one when next needed.
+    for (const mesh of [...this.xray, ...this.scanXray]) mesh.removeFromParent();
+    this.xray = [];
+    this.scanXray = [];
+    this.occluded = this.scanned = false;
+    for (const mat of [this.xrayMaterial, this.gunXrayMaterial, this.scanMaterial]) mat?.dispose();
+    this.xrayMaterial = this.gunXrayMaterial = this.scanMaterial = null;
+    this.buildGunXray();
+  }
+
   /** The palette changed (see palette.ts): the same colour, painted again */
   repaint(): void {
     const color = this.colorNow;
@@ -1528,14 +1579,16 @@ export class RemotePlayer {
     const onTeam = !!(team ?? teamOfColor(color));
     const tint = new THREE.Color(shown);
     this.zombie = color.toLowerCase() === ZOMBIE_COLOR;
+    this.dressAs(this.zombie ? zombieBody(this.kind) : playerBody(this.look.body));
     this.gunHolder.visible = !this.carrying && !this.cloakHidden && !this.zombie && !this.gesture;
     // Zombies have had their clothes ruined.
     const { pattern, helmet } = this.zombie ? STANDARD_LOOK : this.look;
-    for (const { mesh, plain } of this.uniform) {
-      mesh.geometry = patterned(plain, pattern);
+    for (const { mesh, plain, metres } of this.uniform) {
+      mesh.geometry = patterned(plain, pattern, metres);
       const mat = mesh.material as THREE.MeshStandardMaterial;
-      if (mat.vertexColors === (pattern !== 'plain')) continue;
-      mat.vertexColors = pattern !== 'plain';
+      const colored = mesh.geometry.hasAttribute('color');
+      if (mat.vertexColors === colored) continue;
+      mat.vertexColors = colored;
       mat.needsUpdate = true;
     }
     const helmetColor = HELMETS.find((h) => h.id === helmet)?.color ?? null;
@@ -1545,7 +1598,13 @@ export class RemotePlayer {
         if (helmetColor === null) mat.color.copy(base);
         else mat.color.setHex(helmetColor);
       }
-      if (this.zombie) {
+      if (mat.userData.zombie && mat.name !== 'Visor') {
+        // (A zombie's own body has its colours in it: only lean them toward its kind's.)
+        mat.color.copy(base);
+        // (At full brightness: a dark tint would only dim them. Boots, belts and bones stay as they are.)
+        if (kindTint && mat.name !== 'Gear') mat.color.lerp(_color.copy(kindTint).multiplyScalar(1 / Math.max(kindTint.r, kindTint.g, kindTint.b)), 0.6);
+        mat.emissive.copy(tint).multiplyScalar(mat.name === 'Uniform' ? 0.05 : 0);
+      } else if (this.zombie) {
         if (mat.name === 'Visor') {
           mat.color.copy(ZOMBIE_EYES);
           mat.emissive.copy(ZOMBIE_EYES).multiplyScalar(1.4);
@@ -1641,6 +1700,7 @@ export class RemotePlayer {
   }
 
   dispose(): void {
+    this.unwait?.();
     this.ragdoll?.dispose();
     this.ragdoll = null;
     if (this.knifeMesh) this.scene.remove(this.knifeMesh);

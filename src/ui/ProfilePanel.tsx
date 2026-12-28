@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { CHALLENGE_POINTS, challengesFor, dayOf, onDay, untilTomorrow } from '../game/progress';
-import { FINISHES, HELMETS, PATTERNS, lookKey, parseLook, type Look, type Unlock } from '../game/looks';
+import { BODIES, FINISHES, HELMETS, PATTERNS, lookKey, parseLook, type Look, type Unlock } from '../game/looks';
 import { isConfigured } from '../net/firebase';
 import { saveLook } from '../net/profile';
 import { LookPreview } from './LookPreview';
@@ -88,6 +88,7 @@ export function ProfilePanel({ profileId, name, career }: { profileId: string; n
         <LookPreview look={lookKey(look)} name={name} />
         <div className="look-parts">
           <h3>Your look</h3>
+          {BODIES.length > 1 && choices('Body', BODIES, 'body')}
           {choices('Uniform', PATTERNS, 'pattern')}
           {choices('Guns', FINISHES, 'finish')}
           {choices('Helmet', HELMETS, 'helmet')}

@@ -16,7 +16,7 @@ import { asymFor, isMapSize, specKey, type MapSpec } from './spec';
 import type { MapData } from './types';
 
 export type {
-  BoxBlocks, Ground, GroundKind, GroundPatch, MapBox, MapData, MapProp, MapTheme, MazeLayout, PickupSpot, PropRot, Spawn, StepSurface,
+  BoxBlocks, CoverLook, Ground, GroundKind, GroundPatch, MapBox, MapData, MapProp, MapTheme, MazeLayout, PickupSpot, PropRot, Spawn, StepSurface,
 } from './types';
 export { PAINT } from './types';
 export { groundHeight, groundGradient, groundRange, rapierHeights } from './heightField';

@@ -53,13 +53,14 @@ export function makeXrayMaterial(color: THREE.ColorRepresentation): THREE.Shader
 }
 
 /**
- * An x-ray copy of each skinned mesh in `model`, sharing its geometry and skeleton so it moves
+ * An x-ray copy of each skinned mesh shown in `model` (but for other x-ray copies), sharing its geometry and skeleton so it moves
  * with the animation. Added next to the originals; hidden until `visible` is turned on.
  */
 export function makeXrayMeshes(model: THREE.Object3D, material: THREE.ShaderMaterial): THREE.SkinnedMesh[] {
   const sources: THREE.SkinnedMesh[] = [];
   model.traverse((o) => {
-    if ((o as THREE.SkinnedMesh).isSkinnedMesh) sources.push(o as THREE.SkinnedMesh);
+    const mesh = o as THREE.SkinnedMesh;
+    if (mesh.isSkinnedMesh && mesh.visible && !(mesh.material as THREE.ShaderMaterial).isShaderMaterial) sources.push(mesh);
   });
   return sources.map((mesh) => {
     const copy = new THREE.SkinnedMesh(mesh.geometry, material);

@@ -76,7 +76,7 @@ export function lift(piece: Piece, dy: number): Piece {
 
 export const crate: Kit = (k, x, z) => {
   const s = k.rng.range(1.2, 1.8);
-  return { boxes: [box(x, z, s, Math.min(2.2, s * k.rng.range(1, 1.3)), s, 0, k.color(), 'crate')] };
+  return { boxes: [box(x, z, s, Math.min(2.2, s * k.rng.range(1, 1.3)), s, 0, k.color(), 'crate', { look: 'crate' })] };
 };
 
 /** A step crate, a tall crate and a small one on top: climbable mid cover */
@@ -86,7 +86,11 @@ export const crateStack: Kit = (k, x, z, axis) => {
   const ox = axis === 'x' ? dir * 2.05 : 0;
   const oz = axis === 'z' ? dir * 2.05 : 0;
   return {
-    boxes: [box(x, z, 2, 2, 2, 0, c, 'crate'), box(x + ox, z + oz, 2, 1, 2, 0, c, 'crate'), box(x, z, 1.2, 1, 1.2, 2, k.color(), 'crate')],
+    boxes: [
+      box(x, z, 2, 2, 2, 0, c, 'crate', { look: 'crate' }),
+      box(x + ox, z + oz, 2, 1, 2, 0, c, 'crate', { look: 'crate' }),
+      box(x, z, 1.2, 1, 1.2, 2, k.color(), 'crate', { look: 'crate' }),
+    ],
   };
 };
 
@@ -95,7 +99,7 @@ export const lowWall: Kit = (k, x, z, axis) =>
   ({ boxes: [along(axis, x, z, k.rng.range(2.4, 3.6), 0.7, k.rng.range(1.05, 1.2), 0, 0xb9b6ad, 'concrete')] });
 
 export const sandbags: Kit = (k, x, z, axis) =>
-  ({ boxes: [along(axis, x, z, k.rng.range(2.4, 3.4), 0.9, 1.1, 0, k.rng.pick([0xa89a72, 0x9c8e66, 0xb3a57c]), 'planks', { step: 'sand' })] });
+  ({ boxes: [along(axis, x, z, k.rng.range(2.4, 3.4), 0.9, 1.1, 0, k.rng.pick([0xa89a72, 0x9c8e66, 0xb3a57c]), 'planks', { step: 'sand', look: 'sandbags' })] });
 
 export const wall: Kit = (k, x, z, axis) =>
   ({ boxes: [along(axis, x, z, k.rng.range(3.5, 5), 0.8, k.rng.range(2, 2.7), 0, k.color(), k.theme.wallSurface)] });
@@ -109,22 +113,22 @@ export const barrels: Kit = (k, x, z) => {
   const color = k.rng.pick([0x3f6fa8, 0xb5482f, 0x5c6b4a, 0xc9a23a]);
   const r = 0.66;
   const spots = ([[0, 0], [r, 0], [0, r], [r, r]] as [number, number][]).slice(0, 2 + k.rng.int(0, 2));
-  return { boxes: spots.map(([dx, dz]) => box(x + dx - r / 2, z + dz - r / 2, 0.62, 0.95, 0.62, 0, color, 'metal', { shape: 'cylinder', step: 'hard' })) };
+  return { boxes: spots.map(([dx, dz]) => box(x + dx - r / 2, z + dz - r / 2, 0.62, 0.95, 0.62, 0, color, 'metal', { shape: 'cylinder', step: 'hard', look: 'barrel' })) };
 };
 
 export const pallets: Kit = (k, x, z, axis) =>
-  ({ boxes: [along(axis, x, z, 1.4, 1.2, k.rng.pick([1.1, 1.3]), 0, k.rng.pick([0xa07a4f, 0x8a6a45]), 'crate')] });
+  ({ boxes: [along(axis, x, z, 1.4, 1.2, k.rng.pick([1.1, 1.3]), 0, k.rng.pick([0xa07a4f, 0x8a6a45]), 'crate', { look: 'pallets' })] });
 
 const CONTAINER = { len: 6, h: 2.6, w: 2.4 };
 const CONTAINER_COLORS = [0xb5482f, 0x2f6fa8, 0x3f8a4a, 0xd08a2a, 0x7d8597, 0x8a3f5f];
 
 /** A shipping container, sometimes with a crate step at one end so its roof is a vantage point */
 export const container: Kit = (k, x, z, axis) => {
-  const boxes = [along(axis, x, z, CONTAINER.len, CONTAINER.w, CONTAINER.h, 0, k.rng.pick(CONTAINER_COLORS), 'container', { step: 'hard' })];
+  const boxes = [along(axis, x, z, CONTAINER.len, CONTAINER.w, CONTAINER.h, 0, k.rng.pick(CONTAINER_COLORS), 'container', { step: 'hard', look: 'container' })];
   if (k.rng.chance(0.4)) {
     const dir = k.rng.chance(0.5) ? 1 : -1;
     const end = (axis === 'x' ? x : z) + dir * (CONTAINER.len / 2 + 0.65);
-    boxes.push(axis === 'x' ? box(end, z, 1.3, 1.6, 1.3, 0, k.color(), 'crate') : box(x, end, 1.3, 1.6, 1.3, 0, k.color(), 'crate'));
+    boxes.push(axis === 'x' ? box(end, z, 1.3, 1.6, 1.3, 0, k.color(), 'crate', { look: 'crate' }) : box(x, end, 1.3, 1.6, 1.3, 0, k.color(), 'crate', { look: 'crate' }));
   }
   return { boxes };
 };
@@ -248,8 +252,8 @@ export function landmark(id: LandmarkId, k: KitContext, x: number): Piece {
       return at({ boxes });
     }
     case 'crates': {
-      const boxes: MapBox[] = [box(0, 0, 2.2, 2.2, 2.2, 0, c, 'crate')];
-      for (const [sx, sz] of [[3.2, 0], [-3.2, 0], [0, 3.2], [0, -3.2]] as const) boxes.push(box(sx, sz, 1.4, 1.1, 1.4, 0, c, 'crate'));
+      const boxes: MapBox[] = [box(0, 0, 2.2, 2.2, 2.2, 0, c, 'crate', { look: 'crate' })];
+      for (const [sx, sz] of [[3.2, 0], [-3.2, 0], [0, 3.2], [0, -3.2]] as const) boxes.push(box(sx, sz, 1.4, 1.1, 1.4, 0, c, 'crate', { look: 'crate' }));
       return at({ boxes });
     }
   }

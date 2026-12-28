@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PAINT, groundHeight, groundRange, outsideRects, type Ground, type MapBox, type MapData, type StepSurface } from './mapgen';
+import { PAINT, groundHeight, groundRange, outsideRects, type CoverLook, type Ground, type MapBox, type MapData, type StepSurface } from './mapgen';
 import type { Quality } from './settings';
 import { overRamp, rampHeightAt, wedgeGeometry, type Ramp } from './ramps';
 import { SpatialGrid } from './spatialGrid';
@@ -8,6 +8,7 @@ import {
   FLOOR_TILE, GROUND_TILE, SURFACE_TILE, boxTexture, floorTexture, groundTexture, scaleBoxUVs, skyTexture, spawnMarkerTexture,
   type BoxSurface,
 } from './textures';
+import { hasModel, modelParts, whenModels } from './modelFiles';
 import { propParts, whenPropsReady } from './props';
 import { buildGroundFields } from './gfx/groundFields';
 import { lookOf } from './gfx/looks';
@@ -220,8 +221,11 @@ export function buildWorld(scene: THREE.Scene, map: MapData, lists: WorldLists, 
   const rampGrid = new SpatialGrid<Ramp>(half);
 
   // Visible boxes are gathered per material and quarter, then merged.
-  const batches = new Map<string, { surface: BoxSurface; color: number; geos: THREE.BufferGeometry[] }>();
+  const batches = new Map<string, { surface: BoxSurface; color: number; geos: THREE.BufferGeometry[]; look: CoverLook | null }>();
+  /** Boxes with a model to be drawn as, by which and by quarter of the map */
+  const modelled = new Map<string, { look: CoverLook; boxes: MapBox[] }>();
   const addVisual = (b: MapBox) => {
+    const look = b.look && hasModel('cover', b.look) ? b.look : null;
     let geo: THREE.BufferGeometry;
     if (b.shape === 'cylinder') {
       geo = new THREE.CylinderGeometry(b.w / 2, b.w / 2, b.h, 18);
@@ -233,10 +237,16 @@ export function buildWorld(scene: THREE.Scene, map: MapData, lists: WorldLists, 
       geo = box;
     }
     geo.translate(b.x, b.y + b.h / 2, b.z);
-    const key = `${b.surface}:${b.color}:${b.x >= 0 ? 1 : 0}${b.z >= 0 ? 1 : 0}`;
+    const quarter = `${b.x >= 0 ? 1 : 0}${b.z >= 0 ? 1 : 0}`;
+    if (look) {
+      const same = modelled.get(look + quarter) ?? { look, boxes: [] };
+      same.boxes.push(b);
+      modelled.set(look + quarter, same);
+    }
+    const key = `${b.surface}:${b.color}:${quarter}:${look ?? ''}`;
     let batch = batches.get(key);
     if (!batch) {
-      batch = { surface: b.surface, color: b.color, geos: [] };
+      batch = { surface: b.surface, color: b.color, geos: [], look };
       batches.set(key, batch);
     }
     batch.geos.push(geo);
@@ -329,6 +339,8 @@ export function buildWorld(scene: THREE.Scene, map: MapData, lists: WorldLists, 
   /** Colliders after these were added while playing (deployed walls, turrets) */
   const staticColliders = colliders.length;
 
+  /** The plain boxes standing in for models until those have loaded */
+  const plainCover: THREE.Mesh[] = [];
   for (const batch of batches.values()) {
     const merged = mergeGeometries(batch.geos, false);
     batch.geos.forEach((g) => g.dispose());
@@ -336,6 +348,7 @@ export function buildWorld(scene: THREE.Scene, map: MapData, lists: WorldLists, 
     const mesh = new THREE.Mesh(merged, material(batch.surface, batch.color));
     mesh.castShadow = mesh.receiveShadow = true;
     root.add(mesh);
+    if (batch.look) plainCover.push(mesh);
   }
 
   // Ground patches: flat overlays on flat pads (yards, plazas), merged per kind.
@@ -420,6 +433,35 @@ export function buildWorld(scene: THREE.Scene, map: MapData, lists: WorldLists, 
     freeze(propsRoot);
   };
   const unsubscribe = map.props.length ? whenPropsReady(addProps) : () => {};
+
+  // Crates, barrels and the like: a model stretched to each box, tinted its colour, in place of the plain box.
+  // (Made to fill a 1 m cube, long side along x.)
+  const addCover = () => {
+    if (disposed) return;
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const up = new THREE.Vector3(0, 1, 0);
+    const tint = new THREE.Color();
+    for (const { look, boxes } of modelled.values()) {
+      for (const part of modelParts('cover', look) ?? []) {
+        const mesh = new THREE.InstancedMesh(part.geometry, propMaterial(part.material, false), boxes.length);
+        mesh.userData.shared = true;
+        boxes.forEach((b, i) => {
+          const along = b.d > b.w;
+          q.setFromAxisAngle(up, along ? Math.PI / 2 : 0);
+          m.compose(new THREE.Vector3(b.x, b.y, b.z), q, new THREE.Vector3(along ? b.d : b.w, b.h, along ? b.w : b.d));
+          mesh.setMatrixAt(i, m);
+          mesh.setColorAt(i, tint.set(b.color));
+        });
+        mesh.computeBoundingSphere();
+        mesh.castShadow = mesh.receiveShadow = true;
+        propsRoot.add(mesh);
+      }
+    }
+    for (const mesh of plainCover) mesh.visible = false;
+    freeze(propsRoot);
+  };
+  const unwaitCover = modelled.size ? whenModels('cover', addCover) : () => {};
 
   const terrainAt = (x: number, z: number) => groundHeight(ground, x, z);
   const spawns: SpawnPoint[] = map.spawns.map((s) => ({ pos: new THREE.Vector3(s.x, s.y, s.z), team: s.team }));
@@ -518,6 +560,7 @@ export function buildWorld(scene: THREE.Scene, map: MapData, lists: WorldLists, 
   const dispose = () => {
     disposed = true;
     unsubscribe();
+    unwaitCover();
     scene.remove(root);
     const geometries = new Set<THREE.BufferGeometry>();
     const mats = new Set<THREE.Material>();

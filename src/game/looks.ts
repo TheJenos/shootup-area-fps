@@ -1,18 +1,23 @@
 /*
- * Looks: a pattern for the uniform, a finish for the guns and a colour for the helmet, unlocked by level
+ * Looks: a pattern for the uniform, a finish for the guns, a colour for the helmet and a body, unlocked by level
  * and nothing but cosmetic. Teams have to stay readable, so a pattern only lightens and darkens the
  * uniform's own (team) colour, and zombies wear none. A player's choice travels on their record as
- * "pattern.finish.helmet"; anything unknown in it is drawn as standard.
+ * "pattern.finish.helmet", and ".body" for those who aren't the soldier; anything unknown in it is drawn as
+ * standard. Every body has the same hitbox.
  */
+
+import { hasModel } from './modelFiles';
 
 export type PatternId = 'plain' | 'stripes' | 'camo' | 'digital' | 'tiger';
 export type FinishId = 'stock' | 'desert' | 'arctic' | 'crimson' | 'gold';
 export type HelmetId = 'black' | 'sand' | 'olive' | 'white' | 'chrome';
+export type BodyId = 'soldier' | 'scout' | 'heavy';
 
 export interface Look {
   pattern: PatternId;
   finish: FinishId;
   helmet: HelmetId;
+  body: BodyId;
 }
 
 export interface Unlock<Id extends string> {
@@ -46,26 +51,35 @@ export const HELMETS: (Unlock<HelmetId> & { color: number | null })[] = [
   { id: 'chrome', name: 'Steel', level: 15, color: 0x7f8c99 },
 ];
 
-export const STANDARD_LOOK: Look = { pattern: 'plain', finish: 'stock', helmet: 'black' };
+const ALL_BODIES: Unlock<BodyId>[] = [
+  { id: 'soldier', name: 'Soldier', level: 1 },
+  { id: 'scout', name: 'Scout', level: 9 },
+  { id: 'heavy', name: 'Heavy', level: 16 },
+];
+/** The bodies there are to choose from: those whose model has been made */
+export const BODIES = ALL_BODIES.filter((b) => b.id === 'soldier' || hasModel('bodies', b.id));
 
-export const lookKey = (l: Look): string => `${l.pattern}.${l.finish}.${l.helmet}`;
+export const STANDARD_LOOK: Look = { pattern: 'plain', finish: 'stock', helmet: 'black', body: 'soldier' };
+
+export const lookKey = (l: Look): string => `${l.pattern}.${l.finish}.${l.helmet}${l.body === 'soldier' ? '' : `.${l.body}`}`;
 
 const known = <Id extends string>(list: Unlock<Id>[], id: string | undefined, level: number, fallback: Id): Id =>
   list.find((u) => u.id === id && u.level <= level)?.id ?? fallback;
 
 /** A look from its key. `level`: what the player has unlocked (others' records are taken at their word). */
 export function parseLook(key: unknown, level = Infinity): Look {
-  const [pattern, finish, helmet] = typeof key === 'string' ? key.split('.') : [];
+  const [pattern, finish, helmet, body] = typeof key === 'string' ? key.split('.') : [];
   return {
     pattern: known(PATTERNS, pattern, level, STANDARD_LOOK.pattern),
     finish: known(FINISHES, finish, level, STANDARD_LOOK.finish),
     helmet: known(HELMETS, helmet, level, STANDARD_LOOK.helmet),
+    body: known(BODIES, body, level, STANDARD_LOOK.body),
   };
 }
 
 /** What reaching `to` from `from` unlocks, by name */
 export const unlockedBetween = (from: number, to: number): string[] =>
-  [...PATTERNS.map((u) => ({ ...u, name: `${u.name} uniform` })), ...FINISHES.map((u) => ({ ...u, name: `${u.name} gun finish` })), ...HELMETS.map((u) => ({ ...u, name: `${u.name} helmet` }))]
+  [...PATTERNS.map((u) => ({ ...u, name: `${u.name} uniform` })), ...FINISHES.map((u) => ({ ...u, name: `${u.name} gun finish` })), ...HELMETS.map((u) => ({ ...u, name: `${u.name} helmet` })), ...BODIES.map((u) => ({ ...u, name: `${u.name} body` }))]
     .filter((u) => u.level > from && u.level <= to).map((u) => u.name);
 
 const hash = (x: number, y: number, z: number): number => {

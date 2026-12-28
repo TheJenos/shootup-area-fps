@@ -26,6 +26,7 @@ import { SmokeField, WALL_DISTANCE, WALL_DURATION, WallField, type WallAxis } fr
 import { GUNS, PICKUP_GUNS, isPickupGun, loadGunModels, maxShotDamage, shotDamage } from './guns';
 import { loadFpArms } from './fpArms';
 import { loadPropModels } from './props';
+import { loadModels } from './modelFiles';
 import { GrenadeFx, setThrowGravity, simulateGrenade, THROW_LIFT, THROW_SPEED } from './grenades';
 import { HordeShop } from './hordeShop';
 import type { ShopItemId } from './shop';
@@ -1472,6 +1473,7 @@ export class Game {
     this.rules = info?.rules ?? baseRules('ffa');
     this.mode = this.rules.base;
     this.applyRules();
+    this.fetchZombies();
     this.applyLoadout();
     // A refreshed tab goes back to its team; its score comes back with the round (see onGame).
     const resume = resumeSession(this.roomCode);
@@ -1999,12 +2001,12 @@ export class Game {
     } else if (evt.type === 'smoke') {
       if (evt.from === this.playerId) return;
       const arc = simulateGrenade(fromArr(evt.o), fromArr(evt.v), this.world.colliders, 'smoke', this.world.terrainAt);
-      this.grenades.launch(evt.id, arc);
+      this.grenades.launch(evt.id, arc, 'smoke');
       this.pendingSmokes.push({ id: evt.id, at: performance.now() + arc.duration * 1000, p: arc.end });
     } else if (evt.type === 'molotov' || evt.type === 'flash' || evt.type === 'spit') {
       if (evt.from === this.playerId || !evt.o || !evt.v) return;
       const arc = simulateGrenade(fromArr(evt.o), fromArr(evt.v), this.world.colliders, 'impact', this.world.terrainAt);
-      this.grenades.launch(evt.id, arc);
+      this.grenades.launch(evt.id, arc, evt.type);
       this.pendingThrown.push({ id: evt.id, kind: evt.type, owner: evt.from, at: performance.now() + arc.duration * 1000, p: arc.end });
     } else if (evt.type === 'turret') {
       if (evt.from === this.playerId) return;
@@ -2102,6 +2104,11 @@ export class Game {
     this.applyTraits();
     this.hp = this.maxHp;
     this.hud.update({ hp: this.hp });
+  }
+
+  /** Zombies' bodies, before the first one turns up (they'd be fetched then anyway) */
+  private fetchZombies(): void {
+    if (zombieMode(this.mode)) loadModels('zombies').catch((err: unknown) => console.warn('Could not load the zombies', err));
   }
 
   /** Roulette: a new life, a new gun (said out loud when it's a change). */
@@ -2450,6 +2457,7 @@ export class Game {
     this.mode = rules.base;
     this.infected = false;
     this.applyRules();
+    this.fetchZombies();
     if (zombieMode(this.mode)) {
       // Everyone starts as a survivor.
       if (this.team !== SURVIVORS || !wasSame) this.changeTeam(SURVIVORS);
@@ -4762,7 +4770,7 @@ export class Game {
     const v = toArr(velocity);
     const arc = simulateGrenade(fromArr(o), fromArr(v), this.world.colliders, 'smoke', this.world.terrainAt);
     const id = randomId(8);
-    this.grenades.launch(id, arc);
+    this.grenades.launch(id, arc, 'smoke');
     this.net.sendEvent({ type: 'smoke', id, o, v });
     this.recorder.event({ t: this.net.serverNow(), kind: 'smoke', id, o, v });
     this.pendingSmokes.push({ id, at: performance.now() + arc.duration * 1000, p: arc.end });
@@ -4779,7 +4787,7 @@ export class Game {
     const v = toArr(velocity);
     const arc = simulateGrenade(fromArr(o), fromArr(v), this.world.colliders, 'impact', this.world.terrainAt);
     const id = randomId(8);
-    this.grenades.launch(id, arc);
+    this.grenades.launch(id, arc, kind);
     this.net.sendEvent({ type: kind, id, o, v });
     this.pendingThrown.push({ id, kind, owner: this.playerId, at: performance.now() + arc.duration * 1000, p: arc.end });
   }

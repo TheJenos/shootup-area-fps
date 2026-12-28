@@ -1276,6 +1276,25 @@ are IK targets in the original rig, under the shins (re-baking their animation) 
 game bends them. Other players use it; the gun, hitboxes, aim pose, player-color tint and death fall are added in code
 (`src/game/remotePlayer.ts`).
 
+`public/models/items.glb`, `zombies.glb`, `bodies.glb` and `cover.glb` (1.2 MB together) hold what lies on the map and
+what's thrown or put down, the four zombie bodies, the Scout and Heavy, and the crates, barrels, containers, sandbags
+and pallets. `npm run build:models` (`scripts/build-models.mjs`, `-- items` for one file) makes them from
+`scripts/models.config.mjs`, which lists each model's size, triangle limit and colours, and fails if a file is over
+its size limit. It also writes `src/game/modelManifest.ts`, the list of what there is. While a file is loading, or if
+it can't be, the game draws plain shapes instead (`src/game/modelFiles.ts`).
+
+- **Items and bodies** were made with AI on a Mac, for free: a picture (Z-Image-Turbo), turned into a shape by
+  [TripoSG](https://github.com/VAST-AI-Research/TripoSG) (MIT), coloured from the picture. The raw files go in
+  `assets-src/generated/<id>.glb` (not committed). The script reduces them to a few hundred triangles (4,000 to 5,000
+  for bodies) and a few flat colours, with no textures.
+- **Bodies** use the soldier's skeleton: the script lines up the arms and legs with the soldier's and borrows its bone
+  weights (`scripts/model-fit.mjs`), so walking, aiming, death physics and hitboxes are the same for everyone.
+  Zombies take their colour from the model and lean toward their kind's `tint`. A player's body is the fourth part of
+  their look (`src/game/looks.ts`): Scout from level 9, Heavy from level 16.
+- **Cover** is built in code (`scripts/model-shapes.mjs`), as generated crates came out crumpled at this size. A box on
+  the map can have a `look` (`src/game/mapgen/types.ts`): `world.ts` stretches that model to fill the box and tints it
+  the box's colour. Collisions, bullets and the map's fingerprint don't change.
+
 Each gun is held by its own grip, fore-end and butt, measured on its model (`src/game/gunHold.ts`). Every frame the
 gun is placed first, then two-bone arm IK (`src/game/ik.ts`) brings both hands to it, palms and fingers turned to
 fit. Aimed, it points exactly where the player is looking: a long gun with its butt in the shoulder and the body

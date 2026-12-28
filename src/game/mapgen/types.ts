@@ -19,6 +19,8 @@ export type StepSurface = 'hard' | 'sand' | 'snow' | 'wood';
  */
 export type BoxBlocks = 'all' | 'move' | 'shots';
 
+export type CoverLook = 'crate' | 'barrel' | 'container' | 'sandbags' | 'pallets';
+
 export interface MapBox {
   x: number;
   z: number;
@@ -35,6 +37,11 @@ export interface MapBox {
   ramp?: RampDir;
   /** Drawn as an upright cylinder (barrels, tanks); collides as an eight-sided shape inside it */
   shape?: 'cylinder';
+  /**
+   * What it is, for drawing it as a model (cover.glb) stretched to this box and in its colour. Only looks:
+   * the box is all there is to bump into, shoot and share, so it's no part of the map's fingerprint.
+   */
+  look?: CoverLook;
   /** Not drawn: collision and bullet proxy for a model (MapProp) that supplies the looks */
   visible?: false;
   blocks?: BoxBlocks;

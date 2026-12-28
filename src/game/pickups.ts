@@ -3,6 +3,8 @@ import { ABILITIES } from './abilities';
 import type { World } from './world';
 import { boxTexture } from './textures';
 import { GUNS, buildGunModel, isPickupGun } from './guns';
+import { itemGlow, itemMesh } from './itemModels';
+import { whenModels } from './modelFiles';
 import type { AbilityType, PickupRecord, PickupType } from '../types';
 
 /** Abilities, guns and ammo boxes are stocked separately, so none crowds out the others */
@@ -21,6 +23,8 @@ const SPACING = 4;
 const SCATTER_RADII = [1.3, 2, 2.8, 3.6];
 const SCATTER_SPACING = 1.5;
 const SCATTER_CLEARANCE = 0.5;
+/** The longest side of an item's model on its stand (m): bigger than life, to be seen from afar */
+const ICON_SIZE = 0.55;
 /** Rings searched around a dropped item's spot when something already lies there (m) */
 const NEAR_RADII = [0.9, 1.5, 2.2, 3, 3.8];
 
@@ -145,6 +149,24 @@ function ammoMesh(mat: THREE.Material): THREE.Object3D {
   return g;
 }
 
+/** Ammo's or an ability's own model, spinning about its middle (a turret: its head on its legs), or null while there is none */
+function modelIcon(type: AbilityType | 'ammo', color: number): { icon: THREE.Object3D; material: THREE.Material } | null {
+  const id = type === 'turret' ? 'turret-head' : type;
+  const material = itemGlow(id, color);
+  if (!material) return null;
+  if (type !== 'turret') return { icon: itemMesh(id, { size: ICON_SIZE, centred: true, material })!, material };
+  const icon = new THREE.Group();
+  const head = itemMesh(id, { size: 0.5, centred: true, material })!;
+  head.position.y = 0.14;
+  icon.add(head);
+  const base = itemMesh('turret-base', { size: 0.4, centred: true, material });
+  if (base) {
+    base.position.y = -0.2;
+    icon.add(base);
+  }
+  return { icon, material };
+}
+
 interface PickupView {
   record: PickupRecord;
   group: THREE.Group;
@@ -163,11 +185,19 @@ export class PickupField {
   private readonly pickups = new Map<string, PickupView>();
 
   private pedestal: THREE.MeshStandardMaterial | null = null;
+  private readonly unwait: () => void;
 
   constructor(scene: THREE.Scene, obstacles: THREE.Box3[], map: () => Pick<World, 'half' | 'groundAt' | 'pickupSpots'>) {
     this.scene = scene;
     this.colliders = obstacles;
     this.map = map;
+    // What was laid out in plain shapes before the models were here is laid out again.
+    this.unwait = whenModels('items', () => {
+      for (const [id, { record }] of [...this.pickups]) {
+        this.remove(id);
+        this.add(id, record);
+      }
+    });
   }
 
   /** Height of the floor (or hillside) at (x, z), ignoring anything standing there. */
@@ -213,12 +243,15 @@ export class PickupField {
     const group = new THREE.Group();
     group.position.set(record.x, this.floorAt(record.x, record.z), record.z);
     let icon: THREE.Object3D;
-    if (kind === 'gun') {
+    const model = kind === 'gun' ? null : modelIcon(type as AbilityType | 'ammo', color);
+    if (model) {
+      icon = model.icon;
+    } else if (kind === 'gun') {
       // A full-size copy of the gun itself, spinning on its side.
-      const model = buildGunModel(type as Exclude<PickupType, AbilityType | 'ammo'>, false).group;
-      model.scale.setScalar(1.6);
-      model.rotation.z = Math.PI / 2;
-      icon = new THREE.Group().add(model);
+      const gun = buildGunModel(type as Exclude<PickupType, AbilityType | 'ammo'>, false).group;
+      gun.scale.setScalar(1.6);
+      gun.rotation.z = Math.PI / 2;
+      icon = new THREE.Group().add(gun);
     } else if (kind === 'ammo') {
       icon = ammoMesh(iconMat);
     } else {
@@ -232,7 +265,7 @@ export class PickupField {
     pedestal.receiveShadow = true;
     group.add(pedestal, icon, ring, beam);
     this.scene.add(group);
-    this.pickups.set(id, { record, group, icon, materials: [iconMat, glowMat], phase: Math.random() * Math.PI * 2 });
+    this.pickups.set(id, { record, group, icon, materials: [iconMat, glowMat, ...(model ? [model.material] : [])], phase: Math.random() * Math.PI * 2 });
   }
 
   remove(id: string): void {
@@ -242,8 +275,8 @@ export class PickupField {
     p.materials.forEach((m) => m.dispose());
     // Icon geometries are per pickup; the ring and beam are shared. A gun icon is a copy of the gun
     // model, whose geometry is shared with every gun in hand: disposing it would make the GPU
-    // upload it again.
-    if (kindOf(p.record.type) !== 'gun') p.icon.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+    // upload it again. (So is an item's model.)
+    if (kindOf(p.record.type) !== 'gun') p.icon.traverse((o) => { if (o instanceof THREE.Mesh && !o.userData.shared) o.geometry.dispose(); });
     this.pickups.delete(id);
   }
 
@@ -356,6 +389,7 @@ export class PickupField {
   }
 
   dispose(): void {
+    this.unwait();
     for (const id of [...this.pickups.keys()]) this.remove(id);
     this.pedestal?.dispose();
   }

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { grenadeTexture } from './textures';
 import { GROUP, activePhysics, groups, type PhysicsWorld } from './physics';
+import { itemMesh, type ThrownKind } from './itemModels';
 
 /** Thrown things fall a little slower than players (22), which gives throws a usable range */
 const BASE_GRAVITY = 18;
@@ -164,8 +165,13 @@ function grenadeMaterial(): THREE.MeshStandardMaterial {
 }
 const blastGeo = new THREE.SphereGeometry(1, 24, 16);
 
+/** The longest side of what's thrown, when it's drawn as a model (m): a little over life size, to be seen coming */
+const THROWN_SIZE = 0.3;
+
 interface Flight {
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
+  /** How fast it tumbles, about its own X and Z (rad/s): a plain ball doesn't */
+  spin: number;
   trajectory: Trajectory;
   startedAt: number;
 }
@@ -215,12 +221,13 @@ export class GrenadeFx {
     scene.add(warm);
   }
 
-  launch(id: string, trajectory: Trajectory): void {
-    const mesh = new THREE.Mesh(grenadeGeo, grenadeMaterial());
-    mesh.castShadow = true;
+  launch(id: string, trajectory: Trajectory, kind: ThrownKind = 'grenade'): void {
+    const model = itemMesh(kind, { size: THROWN_SIZE, centred: true });
+    const mesh = model ?? new THREE.Mesh(grenadeGeo, grenadeMaterial());
+    mesh.traverse((o) => { o.castShadow = true; });
     mesh.position.copy(trajectory.points[0] ?? trajectory.end);
     this.scene.add(mesh);
-    this.flights.set(id, { mesh, trajectory, startedAt: performance.now() });
+    this.flights.set(id, { mesh, spin: model ? 9 : 0, trajectory, startedAt: performance.now() });
   }
 
   /** The projectile landed without a blast (smoke canisters). */
@@ -257,6 +264,9 @@ export class GrenadeFx {
       const i = Math.min(Math.floor((now - f.startedAt) / 1000 / STEP), f.trajectory.points.length - 1);
       const point = f.trajectory.points[i];
       if (point) f.mesh.position.copy(point);
+      // (It stops turning when it comes to rest.)
+      const t = Math.min((now - f.startedAt) / 1000, f.trajectory.duration);
+      f.mesh.rotation.set(t * f.spin, 0, t * f.spin * 0.6);
       // Safety net in case the blast event never arrives
       if (now - f.startedAt > (f.trajectory.duration + 2) * 1000) {
         this.scene.remove(f.mesh);
