@@ -21,9 +21,11 @@ describe('hitscan', () => {
   const target = { id: 't', x: 0, y: 0, z: -10, stance: 'stand' as const };
   it('hits the body and the head where they are', () => {
     const body = hitPlayer({ ox: 0, oy: 1, oz: 0, dx: 0, dy: 0, dz: -1 }, target, 100);
-    expect(body).toEqual({ dist: expect.closeTo(9.7, 3), head: false });
+    expect(body).toEqual({ dist: expect.closeTo(9.7, 3), head: false, legs: false });
     const head = hitPlayer({ ox: 0, oy: 1.62, oz: 0, dx: 0, dy: 0, dz: -1 }, target, 100);
-    expect(head?.head).toBe(true);
+    expect(head).toMatchObject({ head: true, legs: false });
+    const legs = hitPlayer({ ox: 0, oy: 0.4, oz: 0, dx: 0, dy: 0, dz: -1 }, target, 100);
+    expect(legs).toMatchObject({ head: false, legs: true });
   });
   it('misses beside, above and beyond', () => {
     expect(hitPlayer({ ox: 0.6, oy: 1, oz: 0, dx: 0, dy: 0, dz: -1 }, target, 100)).toBeNull();

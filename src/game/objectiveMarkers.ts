@@ -16,10 +16,14 @@ export interface Objective {
   pos: THREE.Vector3;
   /** Pulses: something ticking or on the move */
   live?: boolean;
+  /** How far above the spot it floats (px): pings go up under the crosshair, so they sit clear of it */
+  lift?: number;
 }
 
 /** Keep markers this far in from the screen's edges (px): about half a pinned marker's height, so none of it is cut off */
 const MARGIN = 36;
+/** How far above its spot a marker floats (px), unless it says */
+const LIFT = 26;
 /** Markers this close to the player are dropped (standing on it) */
 const NEAR = 2.5;
 
@@ -101,7 +105,7 @@ export class ObjectiveMarkers {
       _v.copy(o.pos).project(camera);
       const behind = _v.z > 1;
       let x = (_v.x * 0.5 + 0.5) * width;
-      let y = (-_v.y * 0.5 + 0.5) * height - 26;
+      let y = (-_v.y * 0.5 + 0.5) * height - (o.lift ?? LIFT);
       if (behind) {
         x = width - x;
         y = height - y;

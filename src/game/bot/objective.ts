@@ -71,6 +71,9 @@ export interface SndGoalView {
   carrying: boolean;
 }
 
+/** Domination: the zones, as a bot sees them (everyone sees whose they are) */
+export type DomGoalView = (Point & { id: string; owner: Team | null; by: Team | null })[];
+
 export interface GoalInput {
   self: { id: string; team: Team | null; x: number; y: number; z: number; carrying: boolean };
   /** Everyone else in play (alive or not) */
@@ -78,6 +81,7 @@ export interface GoalInput {
   mode: GameMode;
   ctf: CtfView | null;
   snd?: SndGoalView | null;
+  dom?: DomGoalView | null;
   /** Places worth patrolling: spawns and pickup spots, with whose half they're in */
   patrolPoints: readonly (Point & { team: Team | null })[];
   patrol: Patrol;
@@ -144,12 +148,24 @@ function intruder(input: GoalInput, flag: Point): Point | null {
   return near.sort((a, b) => flat(a, flag) - flat(b, flag))[0] ?? null;
 }
 
+/** Horde: the teammate on the floor this bot goes to get up: the nearest that no other teammate standing is nearer to */
+export function rescueFor(input: GoalInput): BodyView | null {
+  const { self, others, patrol } = input;
+  if (input.mode !== 'hrd' || !self.team) return null;
+  const mates = others.filter((o) => o.team === self.team && o.alive);
+  const up = mates.filter((o) => !o.down);
+  const down = mates.filter((o) => o.down).sort((a, b) => flat(a, self) - flat(b, self));
+  for (const key of Object.keys(patrol.roles)) if (key.startsWith('revive:') && !down.some((d) => key === `revive:${d.id}`)) delete patrol.roles[key];
+  return down.find((d) => holdsRole(input, `revive:${d.id}`, up, d, 1)) ?? null;
+}
+
 /** Where this bot should be heading right now. */
 export function goalFor(input: GoalInput): Point {
   const { self, others, mode, ctf } = input;
-  const mates = self.team ? others.filter((o) => o.team === self.team) : [];
+  const mates = self.team ? others.filter((o) => o.team === self.team && !o.down) : [];
   if (mode === 'ctf' && ctf && self.team) return ctfGoal(input, mates, others, ctf);
   if (mode === 'snd' && input.snd && self.team) return sndGoal(input, mates, input.snd);
+  if (mode === 'dom' && input.dom && self.team) return domGoal(input, mates, input.dom);
   if (mates.length) {
     const back = retreat(input, mates);
     if (back) return back;
@@ -212,6 +228,49 @@ function ctfGoal(input: GoalInput, mates: readonly BodyView[], everyone: readonl
     patrol.rallied = true;
   }
   return flag;
+}
+
+/** Domination: bots sent to the same zone stand this far apart round its middle (m): all of them inside it */
+const ZONE_RING = 2;
+/** At most this many go for one zone, while there's another to go for */
+const ZONE_TEAM = 2;
+
+/**
+ * Domination: stand in zones. Those that aren't ours (or that someone's taking off us) are shared out, the
+ * nearest first and two bots to each. With two or more held, whoever of the team is nearest to one of them
+ * stays to guard it, and with all three the rest spread over them.
+ */
+function domGoal(input: GoalInput, mates: readonly BodyView[], zones: DomGoalView): Point {
+  const { self } = input;
+  const alive = mates.filter((m) => m.alive);
+  const byNear = (list: DomGoalView) => [...list].sort((a, b) => flat(a, self) - flat(b, self));
+  const mine = byNear(zones.filter((z) => z.owner === self.team));
+  const wanted = byNear(zones.filter((z) => z.owner !== self.team || (z.by && z.by !== self.team)));
+  const at = (z: Point) => ringSpot(z, self.id, alive.filter((m) => flat(m, z) < 6).map((m) => m.id), ZONE_RING);
+  if (mine.length >= 2 && wanted.length && alive.length) {
+    const reach = (p: Point) => Math.min(...mine.map((z) => flat(p, z)));
+    if (!alive.some((m) => reach(m) < reach(self) || (reach(m) === reach(self) && m.id < self.id))) return at(mine[0]!);
+  }
+  if (wanted.length) {
+    // The shortest walk first, until everyone has a zone or they're all full. (Ours counts as a little nearer: no dithering.)
+    const roles = input.patrol.roles;
+    const walks = [self, ...alive].flatMap((b) => wanted.map((z) => ({ b, z, d: flat(b, z) - (b === self && roles[`zone:${z.id}`] ? ROLE_SLACK : 0) })))
+      .sort((a, b) => a.d - b.d || (a.b.id < b.b.id ? -1 : 1));
+    const placed = new Set<string>();
+    const sent = new Map<string, number>();
+    let target = wanted[0]!;
+    for (const { b, z } of walks) {
+      if (placed.has(b.id) || (sent.get(z.id) ?? 0) >= ZONE_TEAM) continue;
+      placed.add(b.id);
+      sent.set(z.id, (sent.get(z.id) ?? 0) + 1);
+      if (b === self) target = z;
+    }
+    for (const z of zones) roles[`zone:${z.id}`] = z === target;
+    return at(target);
+  }
+  // All ours: one or more on each.
+  const all = [self.id, ...alive.map((m) => m.id)].sort();
+  return at(zones[all.indexOf(self.id) % zones.length]!);
 }
 
 /**

@@ -2,10 +2,14 @@ import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } fro
 import { isValidName } from './playerName';
 import {
   ACTIONS, CROSSHAIR_COLORS, CROSSHAIR_SIZE_MAX, CROSSHAIR_SIZE_MIN, FOV_MAX, FOV_MIN, HUD_SCALE_MAX, HUD_SCALE_MIN,
-  MOTION_OPTIONS, QUALITIES, RESERVED_KEYS, SENSITIVITY_MAX, SENSITIVITY_MIN, keyLabel, settings, type Action, type Settings,
+  MOTION_OPTIONS, PAD_SENSITIVITY_MAX, PAD_SENSITIVITY_MIN, QUALITIES, RESERVED_KEYS, SENSITIVITY_MAX, SENSITIVITY_MIN, TEAM_COLOR_OPTIONS, keyLabel, settings, type Action, type Settings,
 } from '../game/settings';
 import { TOUCH } from '../game/device';
 import { hints } from '../game/hints';
+import { padState } from '../game/gamepad';
+import { FRIENDLY_COLORS } from '../game/palette';
+import { TEAMS, TEAM_INFO } from '../game/modes';
+import { CAN_VIBRATE } from '../game/phone';
 import { Crosshair } from './Crosshair';
 import { useDialogFocus } from './useDialogFocus';
 import { MenuTabs, type MenuTab } from './MenuShell';
@@ -28,7 +32,7 @@ const SETTINGS_TABS: (MenuTab & { id: SettingsTab })[] = [
     : { id: 'controls', label: 'Controls', short: 'Controls', icon: '▤', sub: 'Mouse and keys' },
   { id: 'video', label: 'Video', short: 'Video', icon: '▣', sub: 'Display and crosshair' },
   { id: 'audio', label: 'Audio', short: 'Audio', icon: '♪', sub: 'Volume and 3D sound' },
-  { id: 'access', label: 'Accessibility', short: 'Access', icon: '◑', sub: 'Motion, HUD size, tips' },
+  { id: 'access', label: 'Accessibility', short: 'Access', icon: '◑', sub: 'Colours, motion, size' },
 ];
 
 /** Reopening settings goes back to the tab you were on (for this visit). */
@@ -51,6 +55,7 @@ export function SettingsPanel({ onClose, profile }: Props) {
     profile.onRename(name);
     setRenamed(true);
   };
+  const pad = useSyncExternalStore(padState.subscribe, padState.get);
   const [listening, setListening] = useState<Action | null>(null);
   const [tipsReset, setTipsReset] = useState(false);
   const [tab, setTab] = useState<SettingsTab>(lastTab);
@@ -190,6 +195,34 @@ export function SettingsPanel({ onClose, profile }: Props) {
             </span>
           </label>
         </section>
+        {(!TOUCH || pad.connected) && (
+        <section>
+          <h4>Controller</h4>
+          <label className="setting">
+            <span>Look speed</span>
+            <input
+              type="range"
+              min={PAD_SENSITIVITY_MIN}
+              max={PAD_SENSITIVITY_MAX}
+              step={0.05}
+              value={current.padSensitivity}
+              onChange={(e) => settings.update({ padSensitivity: Number(e.target.value) })}
+            />
+            <span className="number-readout">{current.padSensitivity.toFixed(2)}×</span>
+          </label>
+          <label className="setting check">
+            <input
+              type="checkbox"
+              checked={current.padSlowdown}
+              onChange={(e) => settings.update({ padSlowdown: e.target.checked })}
+            />
+            <span>Turn slower with an enemy near the crosshair</span>
+          </label>
+          <p className="muted hint">
+            {pad.connected ? 'Connected. What each button does is in the pause menu, under Controls.' : 'Plug one in (or pair it) and press any of its buttons in a match.'}
+          </p>
+        </section>
+        )}
         {!TOUCH && (
         <section>
           <h4>Key bindings</h4>
@@ -365,6 +398,46 @@ export function SettingsPanel({ onClose, profile }: Props) {
         {tab === 'access' && (
           <>
         <section>
+          <div className="setting">
+            <span>Team colours</span>
+            <div className="choices" role="radiogroup" aria-label="Team colours">
+              {TEAM_COLOR_OPTIONS.map((o) => (
+                <button
+                  key={o.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={current.teamColors === o.value}
+                  className={current.teamColors === o.value ? 'choice selected' : 'choice'}
+                  title={o.hint}
+                  onClick={() => settings.update({ teamColors: o.value })}
+                >
+                  <span className="team-swatches" aria-hidden="true">
+                    {TEAMS.map((t) => <i key={t} style={{ background: o.value === 'friendly' ? FRIENDLY_COLORS[t] : TEAM_INFO[t].color }} />)}
+                  </span>
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <p className="muted hint">{TEAM_COLOR_OPTIONS.find((o) => o.value === current.teamColors)?.hint}</p>
+          <label className="setting check">
+            <input
+              type="checkbox"
+              checked={current.softFlash}
+              onChange={(e) => settings.update({ softFlash: e.target.checked })}
+            />
+            <span>Dark flashbangs (go dark instead of bright white, for sensitive eyes)</span>
+          </label>
+          {(CAN_VIBRATE || pad.connected) && (
+            <label className="setting check">
+              <input
+                type="checkbox"
+                checked={current.vibration}
+                onChange={(e) => settings.update({ vibration: e.target.checked })}
+              />
+              <span>Vibrate when hit, on a kill and on dying</span>
+            </label>
+          )}
           <div className="setting">
             <span>Reduce motion</span>
             <div className="choices" role="radiogroup" aria-label="Reduce motion">

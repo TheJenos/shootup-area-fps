@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { FIRE_DURATION, FIRE_RADIUS, MINE_ARM, MINE_DURATION, TURRET_HP } from './abilities';
+import { FIRE_DAMAGE, FIRE_DURATION, FIRE_RADIUS, MINE_ARM, MINE_DURATION, TURRET_HP } from './abilities';
+import { ACID_DAMAGE, ACID_DURATION, ACID_RADIUS } from './zombies';
 import type { DeployableData, DeployableHit } from './deployables';
 
 /*
@@ -29,7 +30,17 @@ function flame(): THREE.CanvasTexture {
   return flameTexture;
 }
 
+/** What's burning: a molotov's flames, or a spitter's acid (Horde): smaller, low and green */
+const BURNS = {
+  molotov: { radius: FIRE_RADIUS, duration: FIRE_DURATION, damage: FIRE_DAMAGE, glow: 0xff6a1a, opacity: 0.3, rise: 1.1, size: 1 },
+  acid: { radius: ACID_RADIUS, duration: ACID_DURATION, damage: ACID_DAMAGE, glow: 0x7dff2a, opacity: 0.55, rise: 0.35, size: 0.6 },
+};
+export type BurnKind = keyof typeof BURNS;
+
 interface Fire {
+  kind: BurnKind;
+  /** Damage every FIRE_TICK to whoever stands in it */
+  damage: number;
   id: string;
   owner: string;
   center: THREE.Vector3;
@@ -45,15 +56,18 @@ const FLAMES = 18;
 export class FireField {
   private readonly fires = new Map<string, Fire>();
   private readonly spriteMat: THREE.SpriteMaterial;
-  private readonly glowGeo = new THREE.CircleGeometry(FIRE_RADIUS, 32).rotateX(-Math.PI / 2);
+  private readonly acidMat: THREE.SpriteMaterial;
+  private readonly glowGeo = new THREE.CircleGeometry(1, 32).rotateX(-Math.PI / 2);
 
   constructor(private readonly scene: THREE.Scene) {
     this.spriteMat = new THREE.SpriteMaterial({ map: flame(), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+    this.acidMat = this.spriteMat.clone();
+    this.acidMat.color.set(0x55ff30);
     // Compile the shaders now: an invisible sprite and glow, rendered once and removed.
     const warm = new THREE.Group();
     warm.position.set(0, -60, 0);
     const s = new THREE.Sprite(this.spriteMat);
-    const glow = new THREE.Mesh(this.glowGeo, this.glowMaterial());
+    const glow = new THREE.Mesh(this.glowGeo, this.glowMaterial('molotov'));
     for (const o of [s, glow]) o.frustumCulled = false;
     warm.add(s, glow);
     glow.onAfterRender = () => {
@@ -63,32 +77,35 @@ export class FireField {
     scene.add(warm);
   }
 
-  private glowMaterial(): THREE.MeshBasicMaterial {
+  private glowMaterial(kind: BurnKind): THREE.MeshBasicMaterial {
     return new THREE.MeshBasicMaterial({
-      color: 0xff6a1a, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false,
+      color: BURNS[kind].glow, transparent: true, opacity: BURNS[kind].opacity, blending: THREE.AdditiveBlending, depthWrite: false,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     });
   }
 
-  ignite(id: string, owner: string, at: THREE.Vector3, until: number): void {
+  /** @param now server time (ms) */
+  ignite(id: string, owner: string, at: THREE.Vector3, now: number, kind: BurnKind = 'molotov'): void {
     if (this.fires.has(id)) return;
+    const burn = BURNS[kind];
     const group = new THREE.Group();
     group.position.copy(at);
-    const glow = new THREE.Mesh(this.glowGeo, this.glowMaterial());
+    const glow = new THREE.Mesh(this.glowGeo, this.glowMaterial(kind));
+    glow.scale.setScalar(burn.radius);
     glow.position.y = 0.02;
     group.add(glow);
     const flames: Fire['flames'] = [];
     for (let i = 0; i < FLAMES; i++) {
-      const sprite = new THREE.Sprite(this.spriteMat);
+      const sprite = new THREE.Sprite(kind === 'acid' ? this.acidMat : this.spriteMat);
       const a = Math.random() * Math.PI * 2;
-      const r = Math.sqrt(Math.random()) * FIRE_RADIUS * 0.9;
+      const r = Math.sqrt(Math.random()) * burn.radius * 0.9;
       const base = new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r);
       sprite.position.copy(base);
       group.add(sprite);
       flames.push({ sprite, phase: Math.random() * 10, base });
     }
     this.scene.add(group);
-    this.fires.set(id, { id, owner, center: at.clone(), until, group, flames, glow });
+    this.fires.set(id, { id, owner, kind, damage: burn.damage, center: at.clone(), until: now + burn.duration * 1000, group, flames, glow });
   }
 
   /** Fires `p` is standing in (within the radius, roughly level with the patch). */
@@ -97,7 +114,8 @@ export class FireField {
     for (const f of this.fires.values()) {
       const dx = p.x - f.center.x;
       const dz = p.z - f.center.z;
-      if (dx * dx + dz * dz <= FIRE_RADIUS * FIRE_RADIUS && Math.abs(p.y - f.center.y) < 1.2) out.push(f);
+      const { radius } = BURNS[f.kind];
+      if (dx * dx + dz * dz <= radius * radius && Math.abs(p.y - f.center.y) < 1.2) out.push(f);
     }
     return out;
   }
@@ -112,13 +130,14 @@ export class FireField {
         continue;
       }
       // Grows in over the first half second, dies down over the last second.
-      const life = Math.min(1, (FIRE_DURATION - left) * 2, left);
-      f.glow.material.opacity = 0.3 * life * (0.85 + Math.sin(t * 11 + f.flames.length) * 0.15);
+      const burn = BURNS[f.kind];
+      const life = Math.min(1, (burn.duration - left) * 2, left);
+      f.glow.material.opacity = burn.opacity * life * (0.85 + Math.sin(t * 11 + f.flames.length) * 0.15);
       for (const fl of f.flames) {
         const k = (t * 1.6 + fl.phase) % 1;
-        const size = (0.7 + Math.sin(fl.phase * 3) * 0.25) * life * (1 - k * 0.6);
+        const size = (0.7 + Math.sin(fl.phase * 3) * 0.25) * burn.size * life * (1 - k * 0.6);
         fl.sprite.scale.set(size, size * 1.6, 1);
-        fl.sprite.position.set(fl.base.x + Math.sin(t * 3 + fl.phase) * 0.08, 0.3 + k * 1.1, fl.base.z);
+        fl.sprite.position.set(fl.base.x + Math.sin(t * 3 + fl.phase) * 0.08, 0.3 * burn.size + k * burn.rise, fl.base.z);
         fl.sprite.material.opacity = 1;
       }
     }

@@ -516,11 +516,14 @@ export class RoomConnection {
       g.startedAt = now;
       delete g.mapHash;
       delete g.ended;
+      delete g.overtime;
+      if (g.warm) delete g.warm;
       g.score = {};
       g.flags = {};
       delete g.snd;
       delete g.inf;
       delete g.horde;
+      delete g.dom;
       return true;
     });
     if (committed) {

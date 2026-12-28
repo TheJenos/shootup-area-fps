@@ -2,7 +2,7 @@
 
 export type Action =
   | 'forward' | 'back' | 'left' | 'right' | 'jump' | 'sprint' | 'crouch' | 'reload' | 'swap' | 'knife'
-  | 'interact' | 'ability1' | 'ability2' | 'ability3' | 'inventory' | 'scoreboard';
+  | 'interact' | 'ping' | 'emote' | 'ability1' | 'ability2' | 'ability3' | 'inventory' | 'shop' | 'scoreboard';
 
 export const ACTIONS: { action: Action; label: string }[] = [
   { action: 'forward', label: 'Move forward' },
@@ -16,10 +16,13 @@ export const ACTIONS: { action: Action; label: string }[] = [
   { action: 'swap', label: 'Switch gun' },
   { action: 'knife', label: 'Knife' },
   { action: 'interact', label: 'Pick up / swap gun, drop flag' },
+  { action: 'ping', label: 'Mark a spot for your team (or middle-click)' },
+  { action: 'emote', label: 'Emotes (hold)' },
   { action: 'ability1', label: 'Ability slot 1' },
   { action: 'ability2', label: 'Ability slot 2' },
   { action: 'ability3', label: 'Ability slot 3' },
   { action: 'inventory', label: 'Inventory' },
+  { action: 'shop', label: 'Shop (Horde, between waves)' },
   { action: 'scoreboard', label: 'Match summary (hold)' },
 ];
 
@@ -27,6 +30,7 @@ export type Bindings = Record<Action, string>;
 
 export type Quality = 'low' | 'medium' | 'high';
 export type MotionPref = 'system' | 'reduce' | 'full';
+export type TeamColors = 'standard' | 'friendly';
 
 export interface Settings {
   /** Multiplier on the base mouse speed */
@@ -41,6 +45,9 @@ export interface Settings {
   aimToggle: boolean;
   /** Extra multiplier on mouse speed while aiming (on top of the zoom) */
   aimSensitivity: number;
+  /** Controller: how fast the right stick turns, and turning slower with an enemy near the crosshair */
+  padSensitivity: number;
+  padSlowdown: boolean;
   /** Field of view at the hip, degrees */
   fov: number;
   /** Crosshair colour (CSS) and size multiplier */
@@ -50,6 +57,12 @@ export interface Settings {
   quality: Quality;
   /** Camera shake when hit */
   screenShake: boolean;
+  /** The two teams' colours, as drawn here (see palette.ts): red and blue, or a pair easier to tell apart */
+  teamColors: TeamColors;
+  /** Flashbangs darken the screen instead of turning it white (just as blinding) */
+  softFlash: boolean;
+  /** Phones: buzz when hit, on a kill and on dying */
+  vibration: boolean;
   /** Pulsing / zooming HUD animations: follow the OS, or force on/off */
   reduceMotion: MotionPref;
   /** Size multiplier for the HUD panels */
@@ -71,6 +84,8 @@ export interface Settings {
 
 export const SENSITIVITY_MIN = 0.1;
 export const SENSITIVITY_MAX = 4;
+export const PAD_SENSITIVITY_MIN = 0.3;
+export const PAD_SENSITIVITY_MAX = 2;
 export const FOV_MIN = 60;
 export const FOV_MAX = 110;
 export const FOV_DEFAULT = 75;
@@ -83,6 +98,10 @@ export const MOTION_OPTIONS: { value: MotionPref; label: string; hint: string }[
   { value: 'system', label: 'System', hint: "Follow the device's reduce-motion setting" },
   { value: 'reduce', label: 'On', hint: 'No pulsing, zooming or camera shake' },
   { value: 'full', label: 'Off', hint: 'All animations' },
+];
+export const TEAM_COLOR_OPTIONS: { value: TeamColors; label: string; hint: string }[] = [
+  { value: 'standard', label: 'Red / blue', hint: 'The usual team colours' },
+  { value: 'friendly', label: 'Orange / sky', hint: 'Easier to tell apart with colour blindness. Teams keep their names: red is drawn orange, blue sky blue.' },
 ];
 export const QUALITIES: { value: Quality; label: string; hint: string }[] = [
   { value: 'low', label: 'Low', hint: 'No shadows or surface detail, lower resolution' },
@@ -104,10 +123,13 @@ export const DEFAULT_BINDINGS: Bindings = {
   swap: 'KeyQ',
   knife: 'KeyV',
   interact: 'KeyE',
+  ping: 'KeyG',
+  emote: 'KeyT',
   ability1: 'Digit1',
   ability2: 'Digit2',
   ability3: 'Digit3',
   inventory: 'KeyI',
+  shop: 'KeyB',
   scoreboard: 'Tab',
 };
 
@@ -116,9 +138,11 @@ const MOTION_QUERY = typeof matchMedia === 'function' ? matchMedia('(prefers-red
 
 const DEFAULTS: Settings = {
   sensitivity: 1, invertY: false, fullscreen: true, aimToggle: false, aimSensitivity: 1,
+  padSensitivity: 1, padSlowdown: true,
   fov: FOV_DEFAULT, crosshairColor: '#ffffff', crosshairSize: 1,
   // Phones start low; they can turn it up.
   quality: COARSE ? 'low' : 'high', screenShake: !MOTION_QUERY?.matches, sfxVolume: 1, musicVolume: 0.7, spatialAudio: true,
+  teamColors: 'standard', softFlash: !!MOTION_QUERY?.matches, vibration: true,
   reduceMotion: 'system', hudScale: 1, showFps: false, killcam: true, minimap: true,
   bindings: DEFAULT_BINDINGS,
 };
@@ -154,12 +178,17 @@ function load(): Settings {
       aimSensitivity: Number.isFinite(Number(saved.aimSensitivity))
         ? Math.min(SENSITIVITY_MAX, Math.max(SENSITIVITY_MIN, Number(saved.aimSensitivity)))
         : DEFAULTS.aimSensitivity,
+      padSensitivity: num(saved.padSensitivity, PAD_SENSITIVITY_MIN, PAD_SENSITIVITY_MAX, DEFAULTS.padSensitivity),
+      padSlowdown: saved.padSlowdown !== false,
       fov: num(saved.fov, FOV_MIN, FOV_MAX, DEFAULTS.fov),
       crosshairColor: typeof saved.crosshairColor === 'string' && /^#[0-9a-f]{6}$/i.test(saved.crosshairColor)
         ? saved.crosshairColor : DEFAULTS.crosshairColor,
       crosshairSize: num(saved.crosshairSize, CROSSHAIR_SIZE_MIN, CROSSHAIR_SIZE_MAX, DEFAULTS.crosshairSize),
       quality: QUALITIES.some((q) => q.value === saved.quality) ? (saved.quality as Quality) : DEFAULTS.quality,
       screenShake: typeof saved.screenShake === 'boolean' ? saved.screenShake : DEFAULTS.screenShake,
+      teamColors: TEAM_COLOR_OPTIONS.some((o) => o.value === saved.teamColors) ? (saved.teamColors as TeamColors) : DEFAULTS.teamColors,
+      softFlash: typeof saved.softFlash === 'boolean' ? saved.softFlash : DEFAULTS.softFlash,
+      vibration: typeof saved.vibration === 'boolean' ? saved.vibration : DEFAULTS.vibration,
       reduceMotion: MOTION_OPTIONS.some((o) => o.value === saved.reduceMotion) ? (saved.reduceMotion as MotionPref) : DEFAULTS.reduceMotion,
       hudScale: num(saved.hudScale, HUD_SCALE_MIN, HUD_SCALE_MAX, DEFAULTS.hudScale),
       showFps: typeof saved.showFps === 'boolean' ? saved.showFps : DEFAULTS.showFps,
@@ -168,12 +197,29 @@ function load(): Settings {
       sfxVolume: num(saved.sfxVolume, 0, 1, DEFAULTS.sfxVolume),
       musicVolume: num(saved.musicVolume, 0, 1, DEFAULTS.musicVolume),
       spatialAudio: typeof saved.spatialAudio === 'boolean' ? saved.spatialAudio : DEFAULTS.spatialAudio,
-      // Start from the defaults so actions added later still get a key.
-      bindings: { ...DEFAULT_BINDINGS, ...pickStrings(saved.bindings) },
+      bindings: fillBindings(pickStrings(saved.bindings)),
     };
   } catch {
     return DEFAULTS;
   }
+}
+
+/** Keys for an action added since the player's were saved, when they already use its default for something else */
+const SPARE_KEYS = ['KeyG', 'KeyT', 'KeyB', 'KeyZ', 'KeyX', 'KeyC', 'KeyF', 'KeyH', 'KeyN', 'KeyM', 'KeyJ', 'KeyK', 'KeyL'];
+
+/** Saved bindings, plus a key for every action that has none: its default, or a spare if that's taken. */
+export function fillBindings(saved: Partial<Bindings>): Bindings {
+  const out: Bindings = { ...DEFAULT_BINDINGS, ...saved };
+  const used = new Set(Object.values(saved));
+  for (const { action } of ACTIONS) {
+    if (saved[action]) continue;
+    if (used.has(out[action])) {
+      const taken = new Set([...used, ...Object.values(DEFAULT_BINDINGS)]);
+      out[action] = SPARE_KEYS.find((k) => !taken.has(k)) ?? out[action];
+    }
+    used.add(out[action]);
+  }
+  return out;
 }
 
 function pickStrings(value: unknown): Partial<Bindings> {

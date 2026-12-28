@@ -21,7 +21,7 @@
           ".validate": "newData.isBoolean()"
         },
         "mode": {
-          ".validate": "newData.val() === 'ffa' || newData.val() === 'tdm' || newData.val() === 'ctf' || newData.val() === 'snd' || newData.val() === 'inf' || newData.val() === 'hrd' || newData.val() === 'gungame' || newData.val() === 'sniper' || newData.val() === 'snipertdm'"
+          ".validate": "newData.val() === 'ffa' || newData.val() === 'tdm' || newData.val() === 'ctf' || newData.val() === 'snd' || newData.val() === 'inf' || newData.val() === 'hrd' || newData.val() === 'dom' || newData.val() === 'gungame' || newData.val() === 'sniper' || newData.val() === 'snipertdm'"
         },
         "hostId": {
           ".validate": "newData.isString() && newData.val().length <= 16"
@@ -54,7 +54,7 @@
         "rules": {
           ".validate": "newData.hasChildren(['base', 'name', 'short', 'loadout', 'limit', 'minutes', 'health', 'respawn', 'speed', 'gravity']) && newData.child('base').val() === newData.parent().child('mode').val()",
           "base": {
-            ".validate": "newData.val() === 'ffa' || newData.val() === 'tdm' || newData.val() === 'ctf' || newData.val() === 'snd' || newData.val() === 'inf' || newData.val() === 'hrd'"
+            ".validate": "newData.val() === 'ffa' || newData.val() === 'tdm' || newData.val() === 'ctf' || newData.val() === 'snd' || newData.val() === 'inf' || newData.val() === 'hrd' || newData.val() === 'dom'"
           },
           "name": {
             ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 24"
@@ -216,6 +216,34 @@
           "$other": {
             ".validate": false
           }
+        }
+      }
+    },
+    "profiles": {
+      "$pid": {
+        ".read": true,
+        ".write": "$pid.matches(/^[pd]_[A-Za-z0-9_-]{6,40}$/)",
+        "bonus": {
+          ".validate": "newData.isNumber() && newData.val() >= (data.exists() ? data.val() : 0) && newData.val() <= (data.exists() ? data.val() : 0) + 300"
+        },
+        "day": {
+          ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/)"
+        },
+        "got": {
+          "$challenge": {
+            ".validate": "$challenge.length <= 12 && newData.isNumber() && newData.val() >= 0 && newData.val() <= 10000"
+          }
+        },
+        "done": {
+          "$challenge": {
+            ".validate": "$challenge.length <= 12 && newData.val() === true"
+          }
+        },
+        "look": {
+          ".validate": "newData.isString() && newData.val().length <= 40"
+        },
+        "$other": {
+          ".validate": false
         }
       }
     }

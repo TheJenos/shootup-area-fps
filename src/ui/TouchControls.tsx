@@ -20,11 +20,11 @@ const capture = (e: ReactPointerEvent<HTMLElement>) => {
  * - left half: a move stick that appears wherever the thumb lands (push fully forward to sprint)
  * - right half: drag to look around
  * - buttons: fire (drag on it to keep aiming while shooting), aim, jump, crouch / slide, reload, knife,
- *   gun swap. The scoreboard and menu up top are TouchTopButtons; ability slots are tapped in the HUD.
+ *   gun swap, and marking a spot for the team. The scoreboard and menu up top are TouchTopButtons; ability slots are tapped in the HUD.
  * Uses pointer events, so several fingers work at once.
  */
 export function TouchControls(
-  { game, aiming, hasSpecial }: { game: Game; aiming: boolean; hasSpecial: boolean },
+  { game, aiming, hasSpecial, hasTeam }: { game: Game; aiming: boolean; hasSpecial: boolean; hasTeam: boolean },
 ) {
   const stick = useRef<{ id: number; x: number; y: number } | null>(null);
   const [knob, setKnob] = useState<{ x: number; y: number; dx: number; dy: number } | null>(null);
@@ -164,6 +164,11 @@ export function TouchControls(
       <button type="button" className="tbtn knife" aria-label="Knife" onPointerDown={tap(() => game.knife())}>
         🔪
       </button>
+      {hasTeam && (
+        <button type="button" className="tbtn ping" aria-label="Mark a spot for your team" onPointerDown={tap(() => game.markSpot())}>
+          ⌖
+        </button>
+      )}
       {hasSpecial && (
         <button type="button" className="tbtn swap" aria-label="Switch gun" onPointerDown={tap(() => game.switchGun())}>
           ⇄
@@ -174,8 +179,8 @@ export function TouchControls(
 }
 
 /**
- * The scoreboard, bag and menu buttons, top-left. Apart from the other controls because they stay up
- * while dead or spectating, when the menu is the only way out (the bag needs a live player).
+ * The scoreboard, bag, emote and menu buttons, top-left. Apart from the other controls because they stay up
+ * while dead or spectating, when the menu is the only way out (the bag and emotes need a live player).
  */
 export function TouchTopButtons({ game, scoreboardOpen, alive }: { game: Game; scoreboardOpen: boolean; alive: boolean }) {
   const tap = (action: () => void): PointerHandler => (e) => {
@@ -196,6 +201,16 @@ export function TouchTopButtons({ game, scoreboardOpen, alive }: { game: Game; s
       {alive && (
         <button type="button" className="tbtn small" aria-label="Inventory" onPointerDown={tap(() => game.touchInventory())}>
           🎒
+        </button>
+      )}
+      {alive && (
+        <button
+          type="button"
+          className="tbtn small emote"
+          aria-label="Emotes"
+          onPointerDown={tap(() => (game.hud.get().emotePick === null ? game.openEmotes() : game.closeEmotes(false)))}
+        >
+          ☺
         </button>
       )}
       <button type="button" className="tbtn small" aria-label="Menu" onPointerDown={tap(() => game.pauseTouchPlay())}>

@@ -9,10 +9,15 @@ const other = (t: Team): Team => (t === 'red' ? 'blue' : 'red');
 async function snd(duel: Fixtures['duel'], limit = 3) {
   const d = await duel(rules('snd', { limit }), { positions: false });
   const path = `rooms/${d.code}/game/snd`;
-  const round = await waitForValue(path, (s) => !!s && serverNow() >= s.at, 20_000);
+  // A round both are in: on a slow machine the second to load can miss the first one, which then goes to the other side.
+  let round: any = null;
+  await expect.poll(async () => {
+    round = await db.get(path);
+    if (!round || round.over || serverNow() < round.at) return false;
+    return (await d.alice.state()).alive && (await d.bob.state()).alive;
+  }, { timeout: 40_000 }).toBe(true);
+  await db.del(`rooms/${d.code}/game/score`);
   const atk = round.atk as Team;
-  // Both in this round (a slow load can land after the freeze; the join grace still lets them play).
-  for (const p of [d.alice, d.bob]) await expect.poll(async () => (await p.state()).alive).toBe(true);
   const aliceAttacks = (await d.alice.state()).team === atk;
   const [attacker, defender] = aliceAttacks ? [d.alice, d.bob] : [d.bob, d.alice];
   return { ...d, path, atk, def: other(atk), attacker, defender };

@@ -1,4 +1,6 @@
 import type { MapData } from './mapgen';
+import { TEAM_INFO } from './modes';
+import { shownColor } from './palette';
 import type { Team } from '../types';
 
 /*
@@ -19,7 +21,7 @@ const PPM = 2.5;
 export interface MinimapMarker {
   x: number;
   z: number;
-  kind: 'ally' | 'enemy' | 'flag' | 'site' | 'bomb' | 'pickup';
+  kind: 'ally' | 'enemy' | 'flag' | 'site' | 'bomb' | 'pickup' | 'ping';
   color?: string;
   /** Flags: whose; sites: its letter */
   label?: string;
@@ -34,8 +36,6 @@ export interface MinimapView {
   team: Team | null;
   markers: MinimapMarker[];
 }
-
-const TEAM_COLOR: Record<Team, string> = { red: '#ff4d4d', blue: '#3d8bff' };
 
 export class Minimap {
   readonly canvas = document.createElement('canvas');
@@ -136,7 +136,7 @@ export class Minimap {
       g.translate(x, z);
       g.rotate(-view.yaw);
       const r = m.kind === 'pickup' ? 0.9 : 1.4;
-      g.fillStyle = m.color ?? (m.kind === 'enemy' ? '#ff4d4d' : m.kind === 'pickup' ? '#ffd166' : '#fff');
+      g.fillStyle = m.color ?? (m.kind === 'enemy' ? shownColor(TEAM_INFO.red.color) : m.kind === 'pickup' ? '#ffd166' : '#fff');
       g.globalAlpha = m.live ? pulse : 1;
       if (m.kind === 'flag' || m.kind === 'site' || m.kind === 'bomb') {
         g.beginPath();
@@ -152,6 +152,16 @@ export class Minimap {
           g.textBaseline = 'middle';
           g.fillText(m.label, 0, 0.4);
         }
+      } else if (m.kind === 'ping') {
+        // A ring round a dot: a place, not a person
+        g.strokeStyle = m.color ?? '#fff';
+        g.lineWidth = 0.6;
+        g.beginPath();
+        g.arc(0, 0, 2.2, 0, Math.PI * 2);
+        g.stroke();
+        g.beginPath();
+        g.arc(0, 0, 0.8, 0, Math.PI * 2);
+        g.fill();
       } else {
         g.beginPath();
         if (m.kind === 'enemy') {
@@ -178,7 +188,7 @@ export class Minimap {
     // Us: an arrow in the middle, pointing up (the way we face)
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     const cc = MINIMAP_SIZE / 2;
-    g.fillStyle = view.team ? TEAM_COLOR[view.team] : '#ffffff';
+    g.fillStyle = view.team ? shownColor(TEAM_INFO[view.team].color) : '#ffffff';
     g.strokeStyle = '#000';
     g.lineWidth = 1;
     g.beginPath();

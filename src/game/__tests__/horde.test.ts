@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BREAK, FIRST_BREAK, MAX_ALIVE, SPAWN_MIN, maxAlive, newWave, phaseOf, pickSpawn, refereeCall, spawnInterval, waveSize, zombieFor, zombieHp, zombieName,
+  BOSS_EVERY, MAX_SPITTERS, bossToughness, isBossWave, BREAK, FIRST_BREAK, MAX_ALIVE, SPAWN_MIN, maxAlive, newWave, phaseOf, pickSpawn, refereeCall, spawnInterval, waveSize, zombieFor, zombieHp, zombieName,
 } from '../horde';
 import { MAX_RECORD_HP } from '../zombies';
 import { baseRules, goalOf, normalizeRules, PRESETS } from '../rules';
@@ -43,8 +43,8 @@ describe('horde', () => {
     expect(late.some((z) => !z.runner)).toBe(true);
     expect(zombieFor(1).claw).toBeLessThan(zombieFor(10).claw);
     expect(zombieFor(100).claw).toBeLessThanOrEqual(50);
-    expect(zombieName(true)).toBe('Runner');
-    expect(zombieName(false).length).toBeLessThanOrEqual(16);
+    expect(zombieName('runner')).toBe('Runner');
+    expect(zombieName('walker').length).toBeLessThanOrEqual(16);
   });
 
   it('sets the first wave up, moves on once one is cleared, and calls the round', () => {
@@ -100,5 +100,32 @@ describe('zombie bots', () => {
     const moved = anchorFor(anchors, { id: 'a', x: ANCHOR_SLACK + 0.5, y: 0, z: 0 });
     expect(moved).not.toBe(first);
     expect(moved.x).toBe(ANCHOR_SLACK + 0.5);
+  });
+});
+
+describe("horde's special zombies", () => {
+  const kinds = (wave: number, pack = { players: 2, spitters: 0, boss: false }) =>
+    new Set(Array.from({ length: 400 }, (_, i) => zombieFor(wave, () => (i + 0.5) / 400, pack).kind));
+
+  it('come in wave by wave', () => {
+    expect(kinds(1)).toEqual(new Set(['walker']));
+    expect(kinds(4)).toEqual(new Set(['walker', 'runner', 'brute']));
+    expect(kinds(6)).toEqual(new Set(['walker', 'runner', 'brute', 'spitter']));
+    expect(kinds(12, { players: 2, spitters: MAX_SPITTERS, boss: false }).has('spitter')).toBe(false);
+  });
+
+  it('bring one boss every few waves, bigger for more players', () => {
+    expect([1, 4, 5, 9, 10].filter(isBossWave)).toEqual([BOSS_EVERY, BOSS_EVERY * 2]);
+    const boss = zombieFor(5, Math.random, { players: 3, spitters: 0, boss: true });
+    expect(boss).toMatchObject({ kind: 'boss', toughness: bossToughness(5, 3) });
+    expect(bossToughness(5, 3)).toBeGreaterThan(bossToughness(5, 1));
+    expect(bossToughness(10, 1)).toBeGreaterThan(bossToughness(5, 1));
+  });
+
+  it('are tougher without more health than a record may hold', () => {
+    const brute = Array.from({ length: 400 }, (_, i) => zombieFor(30, () => i / 400)).find((z) => z.kind === 'brute')!;
+    expect(brute.toughness).toBeGreaterThan(1);
+    expect(brute.hp).toBeLessThanOrEqual(MAX_RECORD_HP);
+    expect(brute.claw).toBeLessThan(100);
   });
 });

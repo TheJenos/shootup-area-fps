@@ -325,6 +325,8 @@ html.reduce-motion #kill-confirm { animation: toast-fade 1.4s forwards; }
   animation-timing-function: ease-in;
   animation-fill-mode: forwards;
 }
+/* The gentler one (a setting): it hides just as much, without the burst of white */
+#flashbang.soft { background: #14171c; }
 @keyframes flashbang {
   0%, 35% { opacity: var(--flash); }
   100% { opacity: 0; }
@@ -430,6 +432,10 @@ html.reduce-motion #cloak-tint { animation: none; }
 #killfeed .tag { display: inline-block; font-size: 14px; font-weight: 800; line-height: 1; padding: 2px 4px; margin-right: 4px; border-radius: 3px; color: #fff; }
 #killfeed .tag.red { background: #c23b3b; }
 #killfeed .tag.blue { background: #2f6fd1; }
+/* The colour-blind friendly pair (palette.ts): dark text, as both are bright */
+.friendly-teams :is(#killfeed, #bots-panel) .tag:is(.red, .blue):not(.red.inf) { color: #10151e; }
+.friendly-teams :is(#killfeed, #bots-panel) .tag.red:not(.inf) { background: #ff9a1f; }
+.friendly-teams :is(#killfeed, #bots-panel) .tag.blue { background: #56c1ff; }
 /* Infection: zombies are red's side, in their own green */
 #killfeed .tag.red.inf, #bots-panel .tag.red.inf { background: #4f9a2c; }
 #killfeed .you { color: var(--accent); }
@@ -584,6 +590,16 @@ html.reduce-motion #health .heal-pop { animation: toast-fade 1.4s forwards; }
 .buff.lifesteal { color: #ff7a8a; }
 .buff.scan { color: #6ff0dc; }
 /* Prompts and toasts: above the ability bar and the screen effects, but under the menus */
+/* Horde: on the floor, waiting for a teammate */
+#down-panel { position: absolute; left: 50%; top: 56%; transform: translateX(-50%); display: grid; justify-items: center; gap: 6px; padding: 10px 18px; border-radius: 12px; background: rgba(8, 10, 14, 0.72); border: 1px solid rgba(255, 107, 107, 0.6); }
+@media (max-height: 500px) { #down-panel { top: 40%; padding: 6px 14px; gap: 3px; } }
+#down-panel strong { color: #ff8a8a; font-size: 18px; }
+#down-panel .bar { width: 240px; height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.15); overflow: hidden; }
+#down-panel .bar > div { height: 100%; background: #ff6b6b; transition: width 1s linear; }
+#down-panel.helped { border-color: var(--good); }
+#down-panel.helped strong { color: var(--good); }
+#match-summary .badge.down { margin-left: 6px; background: rgba(255, 107, 107, 0.25); color: #ff9d9d; }
+
 #gun-prompt {
   position: absolute;
   left: 50%;
@@ -728,6 +744,8 @@ html.reduce-motion #health .heal-pop { animation: toast-fade 1.4s forwards; }
 #inventory .item button { margin-top: auto; width: 100%; min-height: 40px; }
 #inventory .hint { margin: 14px 22px 0; font-size: 14px; }
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; }
+/* A player's Discord picture, where their colour's dot would be */
+.face { width: 22px; height: 22px; margin: -4px 6px -4px 0; border: 2px solid; border-radius: 50%; object-fit: cover; vertical-align: middle; background: rgba(255, 255, 255, 0.1); }
 
 .overlay {
   position: absolute;
@@ -1055,6 +1073,8 @@ html.reduce-motion .loadout-card { transition: none; transform: none; }
 }
 #scorebar .team.red { --team: #ff4d4d; }
 #scorebar .team.blue { --team: #3d8bff; }
+.friendly-teams #scorebar .team.red { --team: #ff9a1f; }
+.friendly-teams #scorebar .team.blue { --team: #56c1ff; }
 #scorebar-wrap.inf .team.red { --team: #7fd650; }
 #scorebar-wrap.inf .team .muted { font-size: 12px; }
 #scorebar-wrap.horde .team.red { --team: #7fd650; }
@@ -1062,6 +1082,23 @@ html.reduce-motion .loadout-card { transition: none; transform: none; }
 #scorebar-wrap.horde .team strong .muted { font-size: 14px; }
 #scorebar-wrap.horde .center .wave { font-size: 18px; letter-spacing: 1px; text-transform: uppercase; }
 #scorebar-wrap.horde .center .wave .muted { font-size: 13px; }
+.zone-strip { display: flex; gap: 8px; margin-top: 6px; }
+.zone-strip .zone { --zone: #d8d8d8; position: relative; width: 34px; height: 34px; border-radius: 8px; overflow: hidden; display: grid; place-items: center; background: color-mix(in srgb, var(--zone) 30%, rgba(0, 0, 0, 0.6)); border: 2px solid var(--zone); }
+.zone-strip .red { --zone: #ff4d4d; }
+.zone-strip .blue { --zone: #3d8bff; }
+.friendly-teams .zone-strip .red { --zone: #ff9a1f; }
+.friendly-teams .zone-strip .blue { --zone: #56c1ff; }
+.zone-strip .zone i { position: absolute; left: 0; right: 0; bottom: 0; background: var(--zone); opacity: 0.75; transition: height 0.1s linear; }
+.zone-strip .zone b { position: relative; font-size: 17px; color: #fff; text-shadow: 0 1px 3px #000; }
+.zone-strip .zone.here { box-shadow: 0 0 0 2px #fff; }
+.zone-strip .zone.contested { animation: zone-contested 0.6s ease-in-out infinite alternate; }
+@keyframes zone-contested { to { opacity: 0.55; } }
+@media (prefers-reduced-motion: reduce) { .zone-strip .zone.contested { animation: none; } }
+@media (max-height: 420px) { .zone-strip { margin-top: 3px; gap: 5px; } .zone-strip .zone { width: 24px; height: 24px; } .zone-strip .zone b { font-size: 14px; } }
+#scorebar-wrap .boss-bar { width: min(420px, 60vw); margin-top: 6px; text-align: center; text-shadow: 0 1px 3px #000; }
+#scorebar-wrap .boss-bar span { font-size: 14px; font-weight: 800; letter-spacing: 2px; text-transform: uppercase; color: #ff7a6a; }
+#scorebar-wrap .boss-bar .bar { height: 10px; margin-top: 3px; border-radius: 5px; overflow: hidden; background: rgba(0, 0, 0, 0.55); border: 1px solid rgba(255, 122, 106, 0.6); }
+#scorebar-wrap .boss-bar .bar div { height: 100%; background: linear-gradient(90deg, #b3231a, #ff5a45); transition: width 0.2s; }
 #scorebar .team.mine { box-shadow: inset 0 0 0 1px var(--team); }
 #scorebar .team .name { font-size: 14px; font-weight: 700; color: var(--team); text-transform: uppercase; letter-spacing: 1px; }
 #scorebar .team strong { font-size: 24px; line-height: 1.1; }
@@ -1115,7 +1152,7 @@ html.reduce-motion .loadout-card { transition: none; transform: none; }
 #hud.touch #bomb-progress .bar { width: 96px; }
 #bomb-progress .bar { width: 220px; height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.15); overflow: hidden; }
 #bomb-progress .bar > div { height: 100%; background: #ffb020; }
-#bomb-progress.defuse .bar > div { background: var(--good); }
+#bomb-progress.revive .bar > div, #bomb-progress.defuse .bar > div { background: var(--good); }
 
 #round-over { background: rgba(8, 10, 14, 0.6); }
 #round-over h2 { font-size: 46px; }
@@ -1177,6 +1214,8 @@ html.reduce-motion .loadout-card { transition: none; transform: none; }
 .menu-dialog .number-readout { width: 76px; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .menu-dialog .choices { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; }
 .menu-dialog .choice { flex: 1 1 0; min-width: max-content; min-height: 40px; padding: 7px 10px; font-size: 14px; }
+.menu-dialog .choice .team-swatches { display: inline-flex; gap: 3px; margin-right: 8px; vertical-align: -1px; }
+.menu-dialog .choice .team-swatches i { width: 12px; height: 12px; border-radius: 3px; }
 .menu-dialog .choice.selected { border-color: var(--accent); color: var(--accent); background: rgba(255, 181, 71, 0.1); }
 /* Checkboxes as switches: the knob's side says on or off as well as the colour */
 .menu-dialog .setting.check input[type='checkbox'] {
@@ -1278,6 +1317,22 @@ html.reduce-motion .loadout-card { transition: none; transform: none; }
 #scorebar .clock.overtime { color: var(--accent); }
 #scorebar .clock.overtime small { font-size: 13px; letter-spacing: 1px; vertical-align: 2px; }
 
+#scorebar .clock.warm { font-size: 15px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+
+/* Voting for the next map: a row of cards on the results, a column in the corner during the MVP replay */
+.map-vote { display: grid; gap: 8px; justify-items: center; pointer-events: auto; }
+.map-vote p { margin: 0; }
+.map-vote .options { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.map-vote .option { display: flex; align-items: center; gap: 12px; width: 264px; padding: 8px; border-radius: 12px; border: 1px solid var(--glass-line); background: rgba(8, 10, 14, 0.72); text-align: left; }
+.map-vote .option.leading { border-color: var(--accent); }
+.map-vote .option.mine { background: rgba(255, 181, 71, 0.16); }
+.map-vote .map-thumb { border-radius: 8px; flex-shrink: 0; background: rgba(255, 255, 255, 0.06); }
+.map-vote .what { display: grid; gap: 2px; min-width: 0; font-size: 14px; }
+.map-vote .what strong { font-size: 15px; line-height: 1.25; }
+.map-vote .votes { font-variant-numeric: tabular-nums; }
+.map-vote .option.leading .votes { color: var(--accent); font-weight: 700; }
+#mvp .next-map .map-vote { justify-items: end; }
+#mvp .next-map .options { flex-direction: column; }
 #round-over.draw h2 { color: var(--muted); }
 #round-over .podium { list-style: none; margin: 10px 0 6px; padding: 0; display: grid; gap: 6px; min-width: min(360px, 100%); }
 #round-over .podium li {
@@ -1456,6 +1511,7 @@ html.reduce-motion .loadout-card { transition: none; transform: none; }
 #hud.touch #killfeed li { max-width: calc(50vw - 110px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Narrow phones: the score bar shrinks to clear the top buttons and the ammo panel either side */
 @media (max-width: 720px) {
+  #touch-top { gap: 6px; }
   #hud.touch #scorebar-wrap { transform: translateX(-50%) scale(calc(0.8 * var(--hud-scale))); }
 }
 @media (max-height: 500px) {
@@ -1501,11 +1557,18 @@ html.reduce-motion .loadout-card { transition: none; transform: none; }
 .profile-row .setting { margin: 0; }
 .profile-row small { grid-column: 1 / -1; }
 #touch-intro .swap { right: calc(var(--sr) + 174 * var(--u)); bottom: calc(var(--sb) + 246 * var(--u)); }
+/* (To the left of its button: the knife's label is right beside it) */
+#touch-intro .ping { right: calc(var(--sr) + 122 * var(--u)); bottom: calc(var(--sb) + 308 * var(--u)); transform: translate(0, 50%); }
 #touch-intro .stick { left: calc(env(safe-area-inset-left) + 110px); bottom: calc(var(--sb) + 106px); transform: translate(-50%, 50%); }
-@media (max-height: 500px) { #touch-intro .stick { bottom: calc(var(--sb) + 54px); } }
+@media (max-height: 500px) {
+  #touch-intro .stick { bottom: calc(var(--sb) + 54px); }
+  /* The buttons are close together here: only their names, and Aim to the left of its button (screen readers get the rest) */
+  #touch-intro :is(.fire, .crouch) small { display: none; }
+  #touch-intro .aim { transform: translate(0, 50%); }
+}
 #touch-intro .look { left: 62%; top: 40%; transform: translate(-50%, -50%); background: rgba(255, 255, 255, 0.15); color: #fff; border: 1px dashed rgba(255, 255, 255, 0.5); }
 #touch-intro .slots { left: 50%; bottom: calc(var(--sb) + 35px); transform: translate(-50%, 50%); }
-#touch-intro .top { left: calc(env(safe-area-inset-left) + 80px); top: calc(env(safe-area-inset-top) + 32px); transform: translate(-50%, -50%); }
+#touch-intro .top { left: calc(env(safe-area-inset-left) + 12px); top: calc(env(safe-area-inset-top) + 34px); transform: translate(0, -50%); }
 #touch-intro > button { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); min-height: 44px; padding: 10px 22px; }
 
 /* Portrait phone: ask to rotate (iOS can't lock orientation for web pages) */
@@ -1524,8 +1587,108 @@ html.reduce-motion .loadout-card { transition: none; transform: none; }
   #round-over h2 { font-size: 30px; }
   #round-over .podium li { padding: 5px 10px; }
   #mvp h2 { font-size: 24px; }
+  .overlay .map-vote .option, .map-vote .option { width: 196px; min-height: 44px; padding: 5px 6px; gap: 8px; }
+  .map-vote .map-thumb { width: 44px !important; height: 44px !important; }
+  .map-vote .what { font-size: 12px; gap: 0; }
+  .map-vote .what strong { font-size: 13px; line-height: 1.15; }
+  #mvp .next-map { top: calc(9vh + 8px); bottom: auto; right: 16px; padding: 6px; }
   #mvp .card { padding: 10px 14px; bottom: calc(9vh + 10px); }
 }
+
+/* ---------- Levels ---------- */
+
+.badge.level { display: inline-block; min-width: 18px; margin-right: 5px; padding: 2px 4px; border-radius: 3px; font-size: 12px; font-weight: 800; line-height: 1; text-align: center; background: rgba(143, 199, 255, 0.18); color: #a9d3ff; vertical-align: 1px; }
+.level-bar, .gains .bar { display: block; height: 8px; border-radius: 4px; overflow: hidden; background: rgba(255, 255, 255, 0.14); }
+.level-bar i, .gains .bar i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, #ff9b2f, #ffd27a); }
+#round-over .gains { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 12px; max-width: min(560px, 92vw); padding: 8px 16px; border-radius: 10px; background: rgba(0, 0, 0, 0.45); }
+#round-over .gains .bar { width: 160px; }
+#round-over .gains .extras { flex-basis: 100%; text-align: center; color: var(--accent); font-weight: 600; }
+
+.profile-panel { display: grid; gap: 22px; }
+.profile-panel h3 { margin: 0 0 10px; font-size: 18px; }
+.profile-panel h3 small { margin-left: 8px; font-size: 14px; font-weight: 500; }
+.profile-panel .hint { margin: 10px 0 0; font-size: 14px; }
+.profile-level { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 14px; }
+.profile-level strong { font-family: var(--display); font-size: 28px; letter-spacing: 1px; text-transform: uppercase; }
+.profile-level .muted { font-size: 14px; }
+.profile-level .level-bar { height: 12px; border-radius: 6px; }
+.challenges { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.challenges li { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 14px; padding: 10px 14px; border: 1px solid var(--glass-line); border-radius: 10px; background: rgba(255, 255, 255, 0.04); }
+.challenges .count { font-weight: 700; font-variant-numeric: tabular-nums; }
+.challenges .worth { color: var(--accent); font-weight: 700; }
+.challenges li.done .text, .challenges li.done .count { color: var(--good); }
+.profile-look { display: grid; grid-template-columns: minmax(200px, 300px) 1fr; gap: 22px; align-items: stretch; }
+.look-preview { position: relative; min-height: 340px; border: 1px solid var(--glass-line); border-radius: 14px; background: radial-gradient(ellipse at 50% 35%, rgba(120, 150, 190, 0.28), rgba(10, 13, 18, 0.5)); overflow: hidden; }
+.look-preview canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.look-part { margin: 0 0 14px; padding: 0; border: 0; }
+.look-part legend { padding: 0 0 6px; font-size: 14px; font-weight: 700; color: var(--muted); }
+.look-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.look-choices button { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 14px; }
+.look-choices button.on { border-color: var(--accent); background: rgba(255, 181, 71, 0.16); }
+.look-choices button small { font-size: 13px; color: var(--muted); }
+.look-choices .swatch { width: 18px; height: 18px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.35); }
+@media (max-width: 760px) {
+  .profile-look { grid-template-columns: 1fr; }
+  .look-preview { min-height: 260px; }
+  .profile-level { grid-template-columns: auto 1fr; }
+  .profile-level .muted { grid-column: 1 / -1; }
+}
+
+/* ---------- Horde's shop ---------- */
+
+#scorebar-wrap .horde-points { margin-top: 6px; padding: 3px 12px; border: 0; border-radius: 999px; background: rgba(0, 0, 0, 0.5); color: var(--text); font-size: 14px; font-weight: 600; }
+#scorebar-wrap .horde-points strong { color: var(--accent); }
+#scorebar-wrap button.horde-points { min-height: 44px; padding: 3px 18px; border: 2px solid var(--accent); font-size: 16px; pointer-events: auto; touch-action: none; }
+#health .armour { font-weight: 700; color: #8fc7ff; white-space: nowrap; }
+
+#shop { background: radial-gradient(ellipse at center, rgba(7, 9, 13, 0.5), rgba(7, 9, 13, 0.82)); pointer-events: auto; }
+#shop .shop-box {
+  width: min(860px, 100%); max-height: calc(100% - 16px); overflow-y: auto; padding: 0; text-align: left;
+  background: rgba(13, 16, 22, 0.95); border: 1px solid var(--glass-line); border-radius: 16px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5); animation: panel-in 160ms ease-out;
+}
+#shop .shop-box:focus { outline: none; }
+#shop .shop-head { display: flex; align-items: baseline; gap: 18px; padding: 16px 22px 12px; border-bottom: 1px solid var(--glass-line); }
+#shop h3 { margin: 0; font-family: var(--display); font-size: 28px; font-weight: 800; letter-spacing: 2px; text-transform: uppercase; }
+#shop .points { font-size: 22px; color: var(--accent); }
+#shop .points .muted { font-size: 14px; font-weight: 500; }
+#shop .next { margin-left: auto; font-weight: 700; font-variant-numeric: tabular-nums; }
+#shop h4 { margin: 14px 22px 8px; font-family: var(--display); font-size: 16px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase; color: var(--muted); }
+#shop .goods { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; margin: 0 22px; }
+#shop .good { white-space: normal; display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 8px 12px; text-align: left; border: 1px solid var(--glass-line); border-radius: 12px; background: rgba(255, 255, 255, 0.05); color: var(--text); }
+#shop .good:not(:disabled):hover, #shop .good:focus-visible { border-color: var(--accent); background: rgba(255, 181, 71, 0.12); }
+#shop .good:disabled { opacity: 0.55; }
+#shop .good .icon { font-size: 26px; }
+#shop .good .what { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+#shop .good strong { font-family: var(--display); font-size: 18px; letter-spacing: 1px; text-transform: uppercase; }
+#shop .good small { font-size: 13px; line-height: 1.3; color: var(--muted); font-weight: 500; }
+#shop .good .price { display: flex; flex-direction: column; align-items: flex-end; font-size: 18px; font-weight: 800; color: var(--accent); white-space: nowrap; }
+#shop .shop-foot { position: sticky; bottom: 0; display: flex; align-items: center; gap: 14px; margin-top: 16px; padding: 12px 22px; border-top: 1px solid var(--glass-line); background: rgba(13, 16, 22, 0.98); }
+#shop .shop-foot .muted { flex: 1; font-size: 14px; }
+#shop .shop-foot button { min-height: 44px; }
+#shop .shop-foot button.on { border-color: var(--good); color: var(--good); }
+
+/* ---------- Emotes ---------- */
+
+#emote-wheel { position: absolute; left: 50%; top: 50%; width: 0; height: 0; z-index: 3; }
+#emote-wheel .emote-slot {
+  position: absolute; width: 96px; height: 76px; margin: -38px 0 0 -48px; padding: 6px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  border: 2px solid rgba(255, 255, 255, 0.25); border-radius: 12px; background: rgba(8, 10, 14, 0.72);
+  color: #fff; font-size: 14px; font-weight: 700; pointer-events: none;
+}
+#emote-wheel .emote-slot .icon { font-size: 26px; line-height: 1.1; }
+#emote-wheel .emote-slot kbd { position: absolute; top: 4px; right: 6px; font-size: 14px; opacity: 0.7; border: 0; background: none; padding: 0; }
+#emote-wheel .emote-slot.on { border-color: var(--accent); background: rgba(255, 181, 71, 0.35); }
+#emote-wheel .s0 { top: -92px; }
+#emote-wheel .s1 { left: 112px; }
+#emote-wheel .s2 { top: 92px; }
+#emote-wheel .s3 { left: -112px; }
+/* Touch: in a row, between the sticks and clear of the health bar */
+#emote-wheel.touch { display: flex; gap: 8px; width: auto; height: auto; transform: translate(-50%, -50%); }
+#emote-wheel.touch .emote-slot { position: relative; top: auto; left: auto; width: 76px; height: 68px; margin: 0; background: rgba(8, 10, 14, 0.9); pointer-events: auto; touch-action: none; }
+/* What we're doing, for ourselves: we can't see our own body */
+#emoting { position: absolute; left: 50%; top: calc(50% + 48px); transform: translateX(-50%); font-size: 30px; line-height: 1; filter: drop-shadow(0 1px 3px #000); }
 
 /* ---------- Guns ---------- */
 
@@ -1550,6 +1713,7 @@ html.reduce-motion .loadout-card { transition: none; transform: none; }
 #scope .dot { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: #ff3b3b; box-shadow: 0 0 4px #ff3b3b; }
 #hud:has(#scope) #crosshair { display: none; }
 
+#touch-controls .ping { width: max(44px, 48 * var(--u)); height: max(44px, 48 * var(--u)); right: calc(var(--sr) + 122 * var(--u)); bottom: calc(var(--sb) + 284 * var(--u)); }
 #touch-controls .swap { width: max(44px, 52 * var(--u)); height: max(44px, 52 * var(--u)); right: calc(var(--sr) + 148 * var(--u)); bottom: calc(var(--sb) + 220 * var(--u)); }
 #touch-top .tbtn.on { border-color: var(--accent); color: var(--accent); background: rgba(255, 181, 71, 0.3); }
 
@@ -1666,6 +1830,7 @@ html.reduce-motion .spinner { animation: none; border-right-color: currentColor;
 }
 /* The letter itself in the middle, not its line: the condensed display fonts leave room under the
    capitals that would otherwise push it up */
+.lobby-profile .avatar > img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
 .lobby-profile .avatar > span { text-box: trim-both cap alphabetic; }
 .lobby-profile .who { display: flex; flex-direction: column; line-height: 1.15; }
 .lobby-profile .who .muted { font-size: 14px; }
@@ -2124,7 +2289,7 @@ html.reduce-motion .live .dot, html.reduce-motion .playing .dot, html.reduce-mot
 /* The controls view */
 .panel-controls .keys { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 6px 14px; }
 .panel-controls .keys li { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 4px 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.03); font-size: 15px; }
-.panel-controls .keys kbd { min-width: 84px; padding: 4px 8px; font-size: 14px; text-align: center; white-space: nowrap; }
+.panel-controls .keys kbd { flex: none; min-width: 84px; padding: 4px 8px; font-size: 14px; text-align: center; white-space: nowrap; }
 .panel-controls .hint { margin: 14px 0 0; font-size: 14px; }
 .pause-touch { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
 .pause-touch .touch-help { margin: 0; font-size: 15px; line-height: 1.6; }
@@ -2204,4 +2369,4 @@ html.reduce-motion .live .dot, html.reduce-motion .playing .dot, html.reduce-mot
   .editor-main { grid-template-columns: minmax(0, 1fr) 240px; }
   #mode-editor .mode-preview .mode-rules { display: none; }
 }
-html.reduce-motion #pause-overlay.pause-menu, html.reduce-motion .menu-dialog, html.reduce-motion #inventory .inventory-box { animation: none; }
+html.reduce-motion #pause-overlay.pause-menu, html.reduce-motion .menu-dialog, html.reduce-motion #inventory .inventory-box, html.reduce-motion #shop .shop-box { animation: none; }

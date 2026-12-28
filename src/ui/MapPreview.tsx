@@ -3,8 +3,11 @@ import * as THREE from 'three';
 import { buildWorld } from '../game/world';
 import { PAINT, insideOutline, isPlayableSpec, type MapData, type MapSpec } from '../game/mapgen';
 import { useMapData } from './useMapData';
+import { useSettings } from './SettingsPanel';
 import { TEAM_INFO } from '../game/modes';
-import { bombSites, SITE_IDS } from '../game/snd';
+import { shownColor } from '../game/palette';
+import { ZONE_IDS, ZONE_RADIUS, mapZones } from '../game/domination';
+import { bombSites, SITE_IDS, SITE_RADIUS } from '../game/snd';
 import { reducedMotion, settings } from '../game/settings';
 import type { GameMode } from '../types';
 
@@ -16,6 +19,12 @@ const hex = (n: number) => `#${n.toString(16).padStart(6, '0')}`;
 const SITE_COLOR = '#ffb020';
 /** S&D: the sites blue defends in the first half (red attacks first); the second half mirrors them */
 const firstSites = (map: MapData) => bombSites(map, 'blue');
+/** The spots a mode marks with letters: S&D's sites, Domination's zones */
+const lettered = (map: MapData, mode: GameMode): { id: string; radius: number; at: { x: number; y: number; z: number } }[] | null => {
+  if (mode === 'snd') { const s = firstSites(map); return SITE_IDS.map((id) => ({ id, radius: SITE_RADIUS, at: s[id] })); }
+  if (mode === 'dom') { const z = mapZones(map); return ZONE_IDS.map((id) => ({ id, radius: ZONE_RADIUS, at: z[id] })); }
+  return null;
+};
 
 /** Ground patch colors in the preview */
 const GROUND_COLORS: Record<MapData['patches'][number]['kind'], string> = {
@@ -120,7 +129,7 @@ export function draw2D(canvas: HTMLCanvasElement, map: MapData, mode: GameMode, 
 
   for (const s of map.spawns) {
     // (Infection starts everyone all over the map, as free-for-all does.)
-    g.fillStyle = mode === 'ffa' || mode === 'inf' || mode === 'hrd' || !s.team ? 'rgba(255, 255, 255, 0.75)' : TEAM_INFO[s.team].color;
+    g.fillStyle = mode === 'ffa' || mode === 'inf' || mode === 'hrd' || !s.team ? 'rgba(255, 255, 255, 0.75)' : shownColor(TEAM_INFO[s.team].color);
     g.beginPath();
     g.arc(px(s.x), px(s.z), 1.6, 0, Math.PI * 2);
     g.fill();
@@ -129,25 +138,24 @@ export function draw2D(canvas: HTMLCanvasElement, map: MapData, mode: GameMode, 
   if (mode === 'ctf') {
     for (const team of ['red', 'blue'] as const) {
       const [x, , z] = map.flags[team];
-      g.strokeStyle = TEAM_INFO[team].color;
+      g.strokeStyle = shownColor(TEAM_INFO[team].color);
       g.lineWidth = 2;
       g.beginPath();
       g.arc(px(x), px(z), 1.5 * scale + 2, 0, Math.PI * 2);
       g.stroke();
     }
   }
-  if (mode === 'snd') {
-    const sites = firstSites(map);
+  const letters = lettered(map, mode);
+  if (letters) {
     g.fillStyle = SITE_COLOR;
     g.strokeStyle = SITE_COLOR;
     g.lineWidth = 2;
     g.font = 'bold 10px system-ui, sans-serif';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    for (const id of SITE_IDS) {
-      const { x, z } = sites[id];
+    for (const { id, radius, at: { x, z } } of letters) {
       g.beginPath();
-      g.arc(px(x), px(z), 3.5 * scale, 0, Math.PI * 2);
+      g.arc(px(x), px(z), radius * scale, 0, Math.PI * 2);
       g.stroke();
       g.fillText(id.toUpperCase(), px(x), px(z));
     }
@@ -178,7 +186,7 @@ function flagMarkers(map: MapData): THREE.Group {
   for (const team of ['red', 'blue'] as const) {
     const [x, y, z] = map.flags[team];
     const base = { x, y, z };
-    const mat = new THREE.MeshBasicMaterial({ color: TEAM_INFO[team].color, fog: false });
+    const mat = new THREE.MeshBasicMaterial({ color: shownColor(TEAM_INFO[team].color), fog: false });
     const ring = new THREE.Mesh(new THREE.RingGeometry(1.6, 2.2, 32).rotateX(-Math.PI / 2), mat);
     ring.position.set(base.x, base.y + 0.05, base.z);
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 4, 8), mat);
@@ -190,14 +198,12 @@ function flagMarkers(map: MapData): THREE.Group {
   return g;
 }
 
-/** S&D: an amber ring and post at each of the first half's bomb sites (the second post on B is taller). */
-function siteMarkers(map: MapData): THREE.Group {
+/** An amber ring and post at each lettered spot (each post taller than the last). */
+function siteMarkers(spots: NonNullable<ReturnType<typeof lettered>>): THREE.Group {
   const g = new THREE.Group();
-  const sites = firstSites(map);
-  SITE_IDS.forEach((id, i) => {
-    const { x, y, z } = sites[id];
+  spots.forEach(({ radius, at: { x, y, z } }, i) => {
     const mat = new THREE.MeshBasicMaterial({ color: SITE_COLOR, fog: false });
-    const ring = new THREE.Mesh(new THREE.RingGeometry(3.1, 3.6, 40).rotateX(-Math.PI / 2), mat);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(radius - 0.4, radius + 0.1, 40).rotateX(-Math.PI / 2), mat);
     ring.position.set(x, y + 0.05, z);
     const height = 3 + i * 1.5;
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, height, 8), mat);
@@ -217,6 +223,8 @@ export function MapPreview({ map, mode, spin = true, size = SIZE }: { map: MapDa
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [flat, setFlat] = useState(false);
+  // (Drawn again when the team colours change.)
+  const { teamColors } = useSettings();
 
   useEffect(() => {
     if (flat) {
@@ -234,7 +242,8 @@ export function MapPreview({ map, mode, spin = true, size = SIZE }: { map: MapDa
     world.setQuality('low');
     // Seen from outside, so push the fog back to just soften the far edge.
     scene.fog = new THREE.Fog(map.theme.sky, map.half * 2.75, map.half * 5.5);
-    const markers = mode === 'ctf' ? flagMarkers(map) : mode === 'snd' ? siteMarkers(map) : null;
+    const letters = lettered(map, mode);
+    const markers = mode === 'ctf' ? flagMarkers(map) : letters ? siteMarkers(letters) : null;
     if (markers) scene.add(markers);
 
     const camera = new THREE.PerspectiveCamera(40, 1, 1, 400);
@@ -321,9 +330,9 @@ export function MapPreview({ map, mode, spin = true, size = SIZE }: { map: MapDa
         }
       });
     };
-  }, [map, mode, flat]);
+  }, [map, mode, flat, teamColors]);
 
-  const label = `Map preview: ${map.name}${mode === 'ctf' ? ', flag bases marked' : mode === 'snd' ? ', bomb sites A and B marked' : ''}`;
+  const label = `Map preview: ${map.name}${mode === 'ctf' ? ', flag bases marked' : mode === 'snd' ? ', bomb sites A and B marked' : mode === 'dom' ? ', zones A, B and C marked' : ''}`;
   const box = size === 'fill' ? undefined : { width: size, height: size };
   const className = size === 'fill' ? ' fill' : '';
   if (flat) {
@@ -336,8 +345,9 @@ export function MapPreview({ map, mode, spin = true, size = SIZE }: { map: MapDa
 export function MapThumb({ spec, mode, size = 64 }: { spec: MapSpec | null; mode: GameMode; size?: number }) {
   const { map } = useMapData(spec && isPlayableSpec(spec) ? spec : null);
   const ref = useRef<HTMLCanvasElement>(null);
+  const { teamColors } = useSettings();
   useEffect(() => {
     if (map && ref.current) draw2D(ref.current, map, mode, size);
-  }, [map, mode, size]);
+  }, [map, mode, size, teamColors]);
   return <canvas ref={ref} className={map ? 'map-thumb' : 'map-thumb loading'} style={{ width: size, height: size }} aria-hidden="true" />;
 }

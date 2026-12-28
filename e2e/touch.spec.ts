@@ -18,6 +18,7 @@ test.describe('touch screens', () => {
     await expect(intro).toBeHidden();
     expect(await page.evaluate(() => localStorage.getItem('fps-touch-intro'))).toBe('1');
 
+    await page.locator('#pause-overlay').getByRole('tab', { name: /Controls/ }).click();
     await expect(page.locator('#pause-overlay')).toContainText('Left thumb moves');
     await page.getByRole('button', { name: 'Tap to play' }).click();
     await expect(page.locator('#pause-overlay')).toBeHidden();
@@ -27,6 +28,7 @@ test.describe('touch screens', () => {
     // Menu goes back to the pause screen, where "Controls guide" reopens the intro
     await page.getByRole('button', { name: 'Menu' }).dispatchEvent('pointerdown');
     await expect(page.locator('#pause-overlay')).toBeVisible();
+    await page.locator('#pause-overlay').getByRole('tab', { name: /Controls/ }).click();
     await page.getByRole('button', { name: 'Controls guide' }).click();
     await expect(intro).toBeVisible();
   });

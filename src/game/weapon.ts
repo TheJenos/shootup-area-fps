@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { playEmpty, playReload } from './audio';
+import type { FinishId } from './looks';
 import { GUNS, buildGunModel, maxReserve, type GunModel } from './guns';
 import type { GunKind } from '../types';
 import { FpArms } from './fpArms';
@@ -85,6 +86,7 @@ export class Weapon {
   private forcedSecond: GunKind | null = null;
   private slot: 0 | 1 = 0;
   private readonly views = new Map<GunKind, View>();
+  private finish: FinishId = 'stock';
   private cooldown = 0;
   private reloadTimer = 0;
   private switchTimer = 0;
@@ -108,6 +110,7 @@ export class Weapon {
   private knifeView: THREE.Group | null = null;
   /** A zombie: no guns, the hands are claws (each swipe runs clawTimer down) */
   private claws = false;
+  private stowed = false;
   private clawTimer = 0;
   private clawCooldown = 0;
   /** Where each hand is (camera space), made on first need */
@@ -329,6 +332,19 @@ export class Weapon {
     this.camera.add(this.arms.root);
   }
 
+  /** What the guns look like (see looks.ts) */
+  setFinish(finish: FinishId): void {
+    if (finish === this.finish) return;
+    this.finish = finish;
+    for (const v of this.views.values()) {
+      v.group.removeFromParent();
+      v.flash.geometry.dispose();
+      (v.flash.material as THREE.Material).dispose();
+    }
+    this.views.clear();
+    this.showModel();
+  }
+
   /** Watching through someone's eyes: hold whatever gun they hold. */
   showGun(kind: GunKind): void {
     if (this.gun !== kind) this.setForcedGun(kind);
@@ -356,6 +372,19 @@ export class Weapon {
     flag.group.visible = on;
     if (on) for (const v of this.views.values()) v.group.visible = false;
     else this.showModel();
+  }
+
+  /** Put everything away, hands and all (on the floor, in Horde), or take it out again. */
+  setStowed(on: boolean): void {
+    if (on === this.stowed) return;
+    this.stowed = on;
+    this.reloadTimer = 0;
+    this.knifeTimer = 0;
+    this.triggerLatched = false;
+    if (this.knifeView) this.knifeView.visible = false;
+    if (!on) this.switchTimer = SWITCH_TIME;
+    this.showModel();
+    if (on && this.arms) this.arms.visible = false;
   }
 
   /** No guns in hand: carrying the flag, or a zombie's claws */
@@ -689,7 +718,7 @@ export class Weapon {
   private view(): View {
     let view = this.views.get(this.gun);
     if (!view) {
-      const model = buildGunModel(this.gun);
+      const model = buildGunModel(this.gun, true, this.finish);
       const muzzleObj = new THREE.Object3D();
       muzzleObj.position.copy(model.muzzle);
       model.group.add(muzzleObj);
@@ -711,7 +740,7 @@ export class Weapon {
 
   private showModel(): void {
     const current = this.view();
-    for (const v of this.views.values()) v.group.visible = v === current && !this.melee && !this.claws;
+    for (const v of this.views.values()) v.group.visible = v === current && !this.melee && !this.claws && !this.stowed;
   }
 }
 

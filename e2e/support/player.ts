@@ -13,6 +13,8 @@ export interface GameStateView {
   id: string;
   hp: number;
   alive: boolean;
+  /** Horde: on the floor, waiting for a teammate */
+  down: boolean;
   kills: number;
   deaths: number;
   team: 'red' | 'blue' | null;
@@ -35,6 +37,8 @@ export interface GameStateView {
   carryingBomb: boolean;
   channel: { kind: 'plant' | 'defuse'; t: number } | null;
   sites: Record<'a' | 'b', { x: number; y: number; z: number }> | null;
+  /** Domination: where the zones are */
+  zones: Record<'a' | 'b' | 'c', { x: number; y: number; z: number }> | null;
   shield: number;
   /** Full health (a zombie's is more), and whether our hands are a zombie's claws */
   maxHp: number;
@@ -69,7 +73,7 @@ export const SETTINGS = {
   // (The kill cam is off: tests expect the death screen straight away; killcam.spec turns it on.)
   fullscreen: false, quality: 'low', sfxVolume: 0, musicVolume: 0, screenShake: false, showFps: false, killcam: false, version: 2,
 };
-const HINTS = ['slide', 'gun-swap', 'ads', 'full-slots', 'spawn-protect', 'controls', ...[
+const HINTS = ['slide', 'gun-swap', 'ads', 'full-slots', 'spawn-protect', 'controls', 'ping', 'revive', 'emote', 'shop', ...[
   'medkit', 'shield', 'speed', 'dash', 'grenade', 'smoke', 'wall', 'cloak', 'scan', 'molotov', 'flash', 'turret', 'mine', 'lifesteal',
 ].map((a) => `ability:${a}`)];
 

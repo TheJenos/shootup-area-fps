@@ -452,7 +452,7 @@ export class Arena {
       const ray: Ray = { ox: eye.x, oy: eye.y, oz: eye.z, dx: d[0], dy: d[1], dz: d[2] };
       const wall = castWorld(this.physics, eye.x, eye.y, eye.z, d[0], d[1], d[2], def.range, SHOTS_GROUP);
       let best: SimAgent | null = null;
-      let bestHit: { dist: number; head: boolean } | null = null;
+      let bestHit: { dist: number; head: boolean; legs: boolean } | null = null;
       for (const b of this.agents) {
         if (!b.alive || !this.isEnemy(a, b)) continue;
         const p2 = b.mover.position;
@@ -465,7 +465,7 @@ export class Arena {
       }
       if (best && bestHit) {
         head ||= bestHit.head;
-        damage.set(best, (damage.get(best) ?? 0) + shotDamage(a.gun, bestHit.head, bestHit.dist));
+        damage.set(best, (damage.get(best) ?? 0) + shotDamage(a.gun, bestHit.head, bestHit.dist, bestHit.legs));
       }
     }
     // Gunfire gives the shooter away to enemies within earshot.

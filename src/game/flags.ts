@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { gameFx } from './gfx/surfaceFx';
 import { FLAG_BASES, TEAMS, TEAM_INFO } from './modes';
+import { shownColor } from './palette';
 import { boxTexture, hazardTexture, wornMetalTexture } from './textures';
 import type { FlagRecord, Team } from '../types';
 
@@ -58,6 +59,9 @@ interface FlagView {
   /** The pad and the hazard stripes around it */
   pad: THREE.Mesh;
   hazard: THREE.Mesh;
+  /** Painted in the team's colour */
+  glowMat: THREE.MeshBasicMaterial;
+  clothMat: THREE.MeshStandardMaterial;
   placement: FlagPlacement;
 }
 
@@ -77,7 +81,7 @@ export class FlagField {
       map: hazardTexture(), roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     }));
     for (const team of TEAMS) {
-      const color = new THREE.Color(TEAM_INFO[team].color);
+      const color = new THREE.Color(shownColor(TEAM_INFO[team].color));
       const base = FLAG_BASES[team];
 
       const concrete = boxTexture('concrete');
@@ -111,8 +115,19 @@ export class FlagField {
       this.add(pad, hazard, ring, flag);
       const positions = clothGeo.getAttribute('position') as THREE.BufferAttribute;
       const rest = Float32Array.from(positions.array);
-      this.views[team] = { flag, cloth, positions, rest, beam, ring, pad, hazard, placement: { at: 'base' } };
+      this.views[team] = { flag, cloth, positions, rest, beam, ring, pad, hazard, glowMat, clothMat, placement: { at: 'base' } };
       this.place(team, { at: 'base' });
+    }
+  }
+
+  /** The palette changed (see palette.ts) */
+  repaint(): void {
+    for (const team of TEAMS) {
+      const { glowMat, clothMat } = this.views[team];
+      const color = shownColor(TEAM_INFO[team].color);
+      glowMat.color.set(color);
+      clothMat.color.set(color);
+      clothMat.emissive.set(color);
     }
   }
 

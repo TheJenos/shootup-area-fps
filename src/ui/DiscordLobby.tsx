@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { connectDiscord, step, type DiscordSession } from '../discord/discord';
+import { canInvite, connectDiscord, openInvite, step, type DiscordSession } from '../discord/discord';
 import { createRoomWithCode, getRoomSetup, randomId } from '../net/network';
 import { sessionPlayerId } from '../game/session';
 import { initAudio } from '../game/audio';
@@ -20,6 +20,8 @@ import { friendlyError } from './errors';
 import { SettingsPanel } from './SettingsPanel';
 import { Leaderboard } from './Leaderboard';
 import { discordProfileId } from '../net/leaderboard';
+import { ProfilePanel } from './ProfilePanel';
+import { useCareer } from './useCareer';
 import { afterLeave } from './GameView';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -36,7 +38,7 @@ function roomCodeFor(instanceId: string): string {
 }
 
 type Existing = { rules: ModeRules; map: MapSpec } | null;
-type Tab = 'channel' | 'rooms' | 'leaderboard';
+type Tab = 'channel' | 'rooms' | 'profile' | 'leaderboard';
 
 interface Props {
   initialError: string;
@@ -104,7 +106,7 @@ export function DiscordLobby({ initialError, onEnter }: Props) {
         ? `Someone started first — you joined their ${setup.rules.name} match`
         : undefined;
       onEnter({
-        roomCode, playerId, name: discord.name, map: setup.map, profileId: discordProfileId(discord.userId), guildId: discord.guildId, ...(notice ? { notice } : {}),
+        roomCode, playerId, name: discord.name, map: setup.map, profileId: discordProfileId(discord.userId), guildId: discord.guildId, ...(discord.avatar ? { avatar: discord.avatar } : {}), ...(notice ? { notice } : {}),
       });
     } catch (err) {
       console.error(err);
@@ -126,7 +128,7 @@ export function DiscordLobby({ initialError, onEnter }: Props) {
       const setup = await getRoomSetup(normalized);
       if (!setup) throw new Error(`Room ${normalized} doesn't exist.`);
       if (!isPlayableSpec(setup.map)) throw new Error(versionMessage(setup.map.gen));
-      onEnter({ roomCode: normalized, playerId: sessionPlayerId(normalized, randomId), name: discord.name, map: setup.map, profileId: discordProfileId(discord.userId), guildId: discord.guildId });
+      onEnter({ roomCode: normalized, playerId: sessionPlayerId(normalized, randomId), name: discord.name, map: setup.map, profileId: discordProfileId(discord.userId), guildId: discord.guildId, ...(discord.avatar ? { avatar: discord.avatar } : {}) });
     } catch (err) {
       console.error(err);
       setJoinError(friendlyError(err));
@@ -135,10 +137,20 @@ export function DiscordLobby({ initialError, onEnter }: Props) {
     }
   };
 
+  /** Discord's own invite window (not in DMs, nor once it has refused) */
+  const [invites, setInvites] = useState(true);
+  const inviteFriends = async () => {
+    if (await openInvite()) return;
+    setInvites(false);
+    setError('Discord didn\'t open its invite window. You may not be allowed to invite people here.');
+  };
+
+  const career = useCareer(discord ? discordProfileId(discord.userId) : null);
   const others = rooms ? rooms.filter((r) => r.code !== roomCode).length : undefined;
   const tabs: MenuTab[] = [
     { id: 'channel', label: 'This channel', short: 'Channel', sub: existing ? 'A match is running' : 'Start the voice channel\'s match', icon: '◉' },
     { id: 'rooms', label: 'Rooms', short: 'Rooms', sub: 'Other open matches', icon: '◇', ...(others !== undefined ? { count: others } : {}) },
+    { id: 'profile', label: 'Profile', short: 'Profile', sub: 'Level, challenges and looks', icon: '◆' },
     { id: 'leaderboard', label: 'Leaderboard', short: 'Ranks', sub: 'This server and everyone', icon: '★' },
   ];
 
@@ -162,7 +174,7 @@ export function DiscordLobby({ initialError, onEnter }: Props) {
 
   const playable = !existing || isPlayableSpec(existing.map);
   return (
-    <MenuFrame discord profile={<ProfileChip name={discord.name} title="Your Discord name" />} onSettings={() => setSettingsOpen(true)}>
+    <MenuFrame discord profile={<ProfileChip name={discord.name} avatar={discord.avatar} level={career?.level.level} title="Your Discord name" />} onSettings={() => setSettingsOpen(true)}>
       <MenuRail
         hero={(
           <div className="menu-play-wrap">
@@ -186,7 +198,11 @@ export function DiscordLobby({ initialError, onEnter }: Props) {
       />
 
       {tab === 'channel' && (
-        <MenuPanel id="channel" title={existing ? 'This channel\'s match' : 'Start this channel\'s match'}>
+        <MenuPanel
+          id="channel"
+          title={existing ? 'This channel\'s match' : 'Start this channel\'s match'}
+          aside={invites && canInvite() ? <button type="button" onClick={() => void inviteFriends()}>Invite friends</button> : undefined}
+        >
           {existing ? (
             // A match is already running in this voice channel: one big way in.
             <div className="channel-match">
@@ -243,6 +259,12 @@ export function DiscordLobby({ initialError, onEnter }: Props) {
             onJoin={(c) => void joinOther(c)}
             onCreate={() => setTab('channel')}
           />
+        </MenuPanel>
+      )}
+
+      {tab === 'profile' && (
+        <MenuPanel id="profile" title={discord.name}>
+          <ProfilePanel profileId={discordProfileId(discord.userId)} name={discord.name} career={career} />
         </MenuPanel>
       )}
 

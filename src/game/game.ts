@@ -12,10 +12,10 @@ import { RemotePlayer, setHeadSize, type HitboxData } from './remotePlayer';
 import { loadCharacter, type CharacterAsset } from './character';
 import { Weapon, Effects } from './weapon';
 import {
-  HudStore, type DamageIndicator, type HudState, type MatchEnd, type MyMatch, type ScoreRow, type WatchedView,
+  HudStore, type DamageIndicator, type HudState, type MapVoteView, type MatchEnd, type MyMatch, type ScoreRow, type WatchedView,
 } from './hudStore';
 import {
-  ABILITIES, ABILITY_TYPES, Inventory, CLOAK_DURATION, DASH_SPEED, FIRE_DAMAGE, FIRE_DURATION, FIRE_TICK, FLASH_MAX,
+  ABILITIES, ABILITY_TYPES, Inventory, CLOAK_DURATION, DASH_SPEED, FIRE_DAMAGE, FIRE_TICK, FLASH_MAX,
   FLASH_RANGE, GRENADE_DAMAGE, GRENADE_RADIUS, LIFESTEAL_DURATION, LIFESTEAL_FRACTION, MEDKIT_HEAL, SCAN_DURATION,
   MINE_DAMAGE, MINE_DURATION, MINE_MAX, MINE_RADIUS, MINE_TRIGGER, SCAN_RADIUS, SHIELD_AMOUNT, SHIELD_DURATION, SPEED_DURATION, SPEED_MULTIPLIER, TURRET_DAMAGE, TURRET_DURATION,
   TURRET_INTERVAL, TURRET_RANGE,
@@ -27,9 +27,22 @@ import { GUNS, PICKUP_GUNS, isPickupGun, loadGunModels, maxShotDamage, shotDamag
 import { loadFpArms } from './fpArms';
 import { loadPropModels } from './props';
 import { GrenadeFx, setThrowGravity, simulateGrenade, THROW_LIFT, THROW_SPEED } from './grenades';
+import { HordeShop } from './hordeShop';
+import type { ShopItemId } from './shop';
 import { clearSession, rememberSession, resumeSession, type SessionRecord } from './session';
 import { Minimap, type MinimapMarker } from './minimap';
 import { ObjectiveMarkers, type Objective } from './objectiveMarkers';
+import { shownColor } from './palette';
+import { BUZZ, buzz, keepScreenOn } from './phone';
+import { PadInput, buttonName, fireName, inputName, padState, slowdown } from './gamepad';
+import { Pinger } from './pinger';
+import { REVIVE_HEALTH, goesDown, isDown, isUp } from './downed';
+import { Zones, type ZoneApi } from './zones';
+import { EMOTES, EMOTE_EVERY, EMOTE_MAX_SPEED, EmoteWheel, emoteOf } from './emotes';
+import { Revival, type FinalBlow, type Friend } from './revival';
+import { PING_RANGE, itemOnRay } from './pings';
+import { castVote, leading, mapChoices, tally } from './vote';
+import { WARM_START, WarmUp, canWarmUp } from './warmup';
 import { FlagField, placementOf, type FlagPlacement } from './flags';
 import { BombField } from './bombsites';
 import {
@@ -43,25 +56,27 @@ import {
   MELEE_RANGE, MODES, MVP_TIME, RESULTS_TIME, TEAMS, TEAM_INFO, gunGameGun, otherTeam, teamInfo, teamSpawns, zombieMode,
 } from './modes';
 import {
-  BREAK, newWave, phaseOf as hordePhaseOf, refereeCall as hordeRefereeCall, zombieHp, type Survivors,
+  BREAK, READY_IN, breakCut, newWave, phaseOf as hordePhaseOf, refereeCall as hordeRefereeCall, zombieHp, type Survivors,
 } from './horde';
 import {
   SURVIVORS, ZOMBIES, alphaCount, deathInfects, infectAt, isAlpha, phaseOf as infPhaseOf, pickAlphas, refereeCall, timeUpWinner, type InfCount,
 } from './infection';
-import { CLAW_COOLDOWN, CLAW_DAMAGE, CLAW_RANGE, GROWL_INTERVAL, ZOMBIE_COLOR, ZOMBIE_SPEED, zombieHealth } from './zombies';
+import { CLAW_COOLDOWN, CLAW_DAMAGE, CLAW_RANGE, GROWL_INTERVAL, ZOMBIE_COLOR, ZOMBIE_SPEED, zombieHealth, ACID_DAMAGE, ZOMBIE_KINDS } from './zombies';
 import { MomentTracker } from './moments';
 import { pickRespawn, roundSpawn, spawnSalt } from './spawnPlan';
 import { ReplayDirector, ReplayRecorder, StandIns } from './replay';
 import { RoomConnection, isBotId, randomId } from '../net/network';
-import { BotHost } from './bot/botHost';
+import { BotHost, type BotThrow } from './bot/botHost';
 import { MAX_BOTS, botName, newSlotId, pickBase, rosterEntries, type BotRoster, type BotSlot } from './bot/roster';
 import type { BotSkill } from './bot/brain';
 import { RemoteBodies, type BodyPose } from './bodies';
 import { hitPlayer, scatter } from './bot/hitscan';
-import { recordRound } from '../net/leaderboard';
+import { recordRound, scoreOf } from '../net/leaderboard';
+import { Career } from './career';
+import { lookKey } from './looks';
 import { baseRules, goalOf, loadoutGuns, normalizeRules, rouletteGun, sameRules, type ModeRules } from './rules';
 import * as sfx from './audio';
-import { actionFor, keyFor, keyLabel, settings, type Action, type Quality } from './settings';
+import { actionFor, settings, type Action, type Quality } from './settings';
 import { IN_DISCORD } from '../discord/patch';
 import { enterFullscreen, keyboardLock, keysToLock } from './fullscreen';
 import { setDiscordActivity } from '../discord/discord';
@@ -72,9 +87,8 @@ import { PERF_DEBUG, perfStats } from './perfStats';
 import { PostPipeline, gameFx, levelOf, viewFx } from './gfx';
 import { DynamicResolution } from './dynamicResolution';
 import type {
-  AbilityType, BombRecord, DeployableRecord, GameEvent, GameMode, GameState, GunKind, HordeRecord, InfRecord, MvpInfo, PickupRecord, PlayerState, PlayerStats,
-  Pose, SiteId, SndRecord, Team, Vec3Tuple, WeaponKind,
-} from '../types';
+  AbilityType, BombRecord, DeployableRecord, GameEvent, GameMode, GameState, GunKind, HordeRecord, InfRecord, MvpInfo, PickupRecord, PingEvent, PlayerState, PlayerStats,
+  Pose, SiteId, SndRecord, Team, Vec3Tuple, WeaponKind, EmoteKind } from '../types';
 
 const SEND_INTERVAL = 1 / 15;
 /** How often the frame loop rebuilds the score bar's view (ms) */
@@ -90,7 +104,7 @@ const STATS_INTERVAL = 1;
 /** Most damage one hit of each kind can deal; anything above that from another client is clamped. */
 const maxDamage = (weapon: WeaponKind) =>
   (weapon === 'bomb' ? 1000 : weapon === 'grenade' ? GRENADE_DAMAGE : weapon === 'mine' ? MINE_DAMAGE : weapon === 'flag' ? MELEE_HEAD_DAMAGE : weapon === 'knife' ? KNIFE_DAMAGE : weapon === 'molotov' ? FIRE_DAMAGE
-    : weapon === 'turret' ? TURRET_DAMAGE : weapon === 'claw' ? CLAW_DAMAGE : maxShotDamage(weapon));
+    : weapon === 'turret' ? TURRET_DAMAGE : weapon === 'claw' ? CLAW_DAMAGE : weapon === 'acid' ? ACID_DAMAGE : maxShotDamage(weapon));
 /** One entry of the room's bot list, as the owner's panel shows it */
 export interface BotRow {
   slot: string;
@@ -219,8 +233,11 @@ function throwVectors(eye: THREE.Vector3, dir: readonly [number, number, number]
   return { o: toArr(eye.clone().addScaledVector(d, 0.6)), v: toArr(d.multiplyScalar(THROW_SPEED).add(new THREE.Vector3(0, THROW_LIFT, 0))) };
 }
 /** How each thrown thing flies: grenades and smoke bounce, molotovs and flashbangs go off where they land */
-const arcKind = (kind: 'grenade' | 'smoke' | 'molotov' | 'flash') => (kind === 'grenade' ? 'grenade' : kind === 'smoke' ? 'smoke' : 'impact') as 'grenade' | 'smoke' | 'impact';
+const arcKind = (kind: BotThrow) => (kind === 'grenade' ? 'grenade' : kind === 'smoke' ? 'smoke' : 'impact') as 'grenade' | 'smoke' | 'impact';
 const fromArr = (a: Vec3Tuple) => new THREE.Vector3(a[0], a[1], a[2]);
+const _padEye = new THREE.Vector3();
+const _padDir = new THREE.Vector3();
+const _padTo = new THREE.Vector3();
 
 
 export interface GameOptions {
@@ -235,6 +252,8 @@ export interface GameOptions {
   profileId: string;
   /** The Discord server we're playing in, if any: rounds also count on its leaderboard */
   guildId?: string | null;
+  /** Our Discord picture, for the others to see (discord/avatar.ts) */
+  avatar?: string;
 }
 
 export class Game {
@@ -326,6 +345,22 @@ export class Game {
   /** The radar and the objective markers: DOM of their own, mounted by the HUD */
   readonly minimap = new Minimap();
   readonly markers = new ObjectiveMarkers();
+  /** Spots marked for the team */
+  private readonly pinger: Pinger;
+  /** Our level, challenges and look */
+  private readonly career: Career;
+  /** Horde: our points, and what they buy */
+  private readonly shop: HordeShop;
+  /** Horde: being down, and getting teammates back up */
+  private readonly revival: Revival;
+  private readonly emotes = new EmoteWheel();
+  private emotedAt = -Infinity;
+  /** Shots fired when we did (another one ends it) */
+  private emotedShots = 0;
+  /** Domination's zones, while that's the mode */
+  private zones: Zones | null = null;
+  private readonly zoneApi: ZoneApi;
+  private appliedPalette = settings.get().teamColors;
   /** When each other player last fired (performance.now ms): gunfire gives them away on the radar */
   private readonly lastShotAt = new Map<string, number>();
   private character: CharacterAsset | null = null;
@@ -336,11 +371,12 @@ export class Game {
   private readonly pickups: PickupField;
   private readonly grenades: GrenadeFx;
   private readonly smoke: SmokeField;
+  private readonly pad: PadInput;
   private readonly walls: WallField;
   /** Smoke canisters in the air (ours), waiting to land */
   private pendingSmokes: { id: string; at: number; p: THREE.Vector3 }[] = [];
   /** Molotovs and flashbangs in the air: they go off where they land (everyone simulates the same arc) */
-  private pendingThrown: { id: string; kind: 'molotov' | 'flash'; owner: string; at: number; p: THREE.Vector3 }[] = [];
+  private pendingThrown: { id: string; kind: 'molotov' | 'flash' | 'spit'; owner: string; at: number; p: THREE.Vector3 }[] = [];
   private readonly fires: FireField;
   private readonly turrets: TurretField;
   private readonly mines: MineField;
@@ -389,6 +425,9 @@ export class Game {
   /** When the current round ended (server ms) */
   private endedAt = 0;
   private nextRoundRequested = -1;
+  private readonly warmUp = new WarmUp();
+  private warmBusy = false;
+  private warmStarting = false;
   private timeUpRequested = -1;
   private clockFixRequested = -1;
   private lastScoreKey = '';
@@ -429,6 +468,8 @@ export class Game {
   private lastTick = -1;
   // Horde
   private hordeRefereeBusy = false;
+  /** The wave's boss was up last frame */
+  private bossUp = false;
   /** The wave we last announced the start of ("round:wave"), so each is announced once */
   private waveAnnounced = '';
 
@@ -494,12 +535,14 @@ export class Game {
 
   private readonly profileId: string;
   private readonly guildId: string | null;
+  private readonly avatar: string | undefined;
   /** The last round we added to the leaderboard, so a round is never counted twice */
   private rankedRound = -1;
 
-  constructor({ host, roomCode, playerId, name, map, profileId, guildId }: GameOptions) {
+  constructor({ host, roomCode, playerId, name, map, profileId, guildId, avatar }: GameOptions) {
     this.profileId = profileId;
     this.guildId = guildId ?? null;
+    this.avatar = avatar;
     this.roomCode = roomCode;
     this.playerId = playerId;
     this.name = name;
@@ -531,6 +574,9 @@ export class Game {
     this.loadMap(map);
     this.applyQuality();
     signal.addEventListener('abort', settings.subscribe(() => this.applyQuality()), { once: true });
+    signal.addEventListener('abort', settings.subscribe(() => this.applyPalette()), { once: true });
+    keepScreenOn(signal);
+    this.pad = this.bindPad(signal);
     this.player = new LocalPlayer(this.camera, signal);
     this.player.setTerrain(this.world.terrainAt);
     this.weapon = new Weapon(aspect);
@@ -568,8 +614,213 @@ export class Game {
       onDeployableRemoved: (id) => this.walls.remove(id),
     });
     this.bots = this.createBotHost();
+    this.pinger = new Pinger({
+      selfId: playerId,
+      canPing: () => this.joined && this.alive && !!this.team && !this.roundOver && !this.inventoryOpen && !this.playback,
+      isAlly: (id) => this.isAlly(id),
+      nameOf: (id) => this.players[id]?.name ?? 'Teammate',
+      target: () => this.pingTarget(),
+      send: (evt) => this.net.sendEvent(evt),
+      soundAt: (p) => this.soundAt(p),
+      taught: (name) => this.hint('ping', () => `${name} marked a spot — ${this.touch ? 'tap ⌖' : (padState.get().using ? inputName('ping') : `middle-click or ${inputName('ping')}`)} to mark one for your team`),
+    });
+
+    this.player.mouseTaken = (dx, dy) => {
+      if (!this.emotes.isOpen) return false;
+      this.hud.update({ emotePick: this.emotes.move(dx, dy) });
+      return true;
+    };
+
+    this.zoneApi = {
+      scene: this.scene,
+      selfId: playerId,
+      now: () => this.net.serverNow(),
+      map: () => this.map,
+      game: () => this.game,
+      team: () => (this.spectating ? null : this.team),
+      live: () => this.joined && !this.roundOver && this.mode === 'dom',
+      referee: () => this.isLeader() && performance.now() - this.joinedAt >= REFEREE_GRACE_MS,
+      bodies: () => this.zoneBodies(),
+      mutate: (change) => this.net.mutateGame(change),
+      score: (g, red, blue) => this.payTeams(g, red, blue),
+      info: (text) => this.hud.pushInfo(text),
+      announce: (title, sub) => this.hud.announce(title, sub),
+    };
+
+    this.career = new Career(profileId, {
+      now: () => this.net.serverNow(),
+      changed: (level, look) => {
+        this.weapon.setFinish(look.finish);
+        if (this.joined || this.joining) void this.net.sendState({ lv: level, look: lookKey(look) });
+      },
+    });
+
+    this.shop = new HordeShop({
+      damage: () => this.stats.damage,
+      buyer: () => ({
+        open: this.shopOpens(),
+        gun: this.weapon.special,
+        abilitySlotFree: this.inventory.hasRoom,
+        guns: this.rules.guns && this.rules.loadout === 'standard',
+        abilities: this.rules.abilities,
+      }),
+      give: ({ id }) => {
+        if (id === 'armour' || id === 'kit') return;
+        if (isPickupGun(id)) {
+          this.dropGun();
+          this.takeGun(id, undefined);
+        } else this.inventory.add(id);
+      },
+      changed: () => this.saveSession(),
+      ready: () => {
+        const ready = this.game.horde?.ready ?? {};
+        const people = this.people();
+        return { me: !!ready[playerId], count: people.filter((id) => ready[id]).length, of: people.length };
+      },
+    });
+
+    this.revival = new Revival({
+      selfId: playerId,
+      now: () => this.net.serverNow(),
+      canHelp: () => this.mode === 'hrd' && this.joined && this.standing && !this.roundOver && !this.inventoryOpen && (this.locked || this.touch),
+      holding: () => this.interactHeld && this.locked,
+      reviveTime: () => this.shop.reviveTime,
+      touch: this.touch,
+      position: () => this.player.position,
+      onGround: () => this.player.onGround,
+      friends: () => this.friends(),
+      share: (reviving) => void this.net.sendState({ rev: reviving }),
+      revived: (id) => {
+        this.net.sendEvent({ type: 'revive', who: id });
+        this.hud.toast(`+${this.shop.onRevive()} points`);
+        this.career.noteRevive();
+        sfx.playKill();
+      },
+      bleedOut: (blow) => this.die(blow.killer, blow.head, blow.weapon),
+      friendDown: (name) => {
+        this.hud.toast(`${name} is down — get them up!`);
+        sfx.playLeadLost();
+        this.hint('revive', () => `${this.touch ? 'Tap ✋' : `Hold ${inputName('interact')}`} next to a teammate who's down to get them back up`);
+      },
+    });
 
     this.bindInput(signal);
+  }
+
+  /** Alive and on our feet: able to fight, pick things up, and so on (down in Horde, we aren't) */
+  private get standing(): boolean {
+    return this.alive && !this.revival.isDown;
+  }
+
+  /** Teammates playing and not dead, for the revives */
+  private friends(): Friend[] {
+    if (this.mode !== 'hrd') return [];
+    const out: Friend[] = [];
+    for (const [id, r] of this.remotes) {
+      const p = this.players[id];
+      if (!p || !r.alive || p.spec || p.npc || !this.isAlly(id)) continue;
+      out.push({ id, name: p.name, x: r.position.x, y: r.position.y, z: r.position.z, down: isDown(p) ? p.down! : null, reviving: p.rev ?? null });
+    }
+    return out;
+  }
+
+  /** Horde: out of health, but someone's still standing who could get us up: onto the floor. */
+  private fallDown(blow: FinalBlow): void {
+    this.hp = 0;
+    this.endCloak();
+    this.endShield();
+    this.setGunPrompt(null);
+    this.triggerHeld = false;
+    this.aimHeld = false;
+    this.weapon.releaseTrigger();
+    this.weapon.setStowed(true);
+    this.player.crawling = true;
+    this.hud.update({ hp: 0 });
+    this.hud.announce("YOU'RE DOWN", 'Crawl to your team — someone can still get you up', 3500);
+    void this.net.sendState({ hp: 0, shield: false, down: this.revival.fall(blow) });
+  }
+
+  /** Off the floor, however it ended. `share`: tell everyone (not needed when the whole record goes out next). */
+  private endDown(): void {
+    this.player.crawling = false;
+    this.weapon.setStowed(false);
+    if (this.revival.clear()) void this.net.sendState({ down: null });
+  }
+
+  /** Back on our feet with `share` of our health. */
+  private getUp(share: number): void {
+    if (!this.revival.isDown) return;
+    this.endDown();
+    this.hp = Math.max(1, Math.round(this.maxHp * share));
+    this.hitSources.clear();
+    this.protectedUntil = performance.now() + SPAWN_PROTECT_MS;
+    this.hud.update({ hp: this.hp });
+    void this.net.sendState({ hp: this.hp, inv: true });
+  }
+
+  /** The team colours changed in the settings: repaint what's already built in them. */
+  private applyPalette(): void {
+    const { teamColors } = settings.get();
+    if (teamColors === this.appliedPalette) return;
+    this.appliedPalette = teamColors;
+    for (const r of this.remotes.values()) r.repaint();
+    this.flagField?.repaint();
+  }
+
+  /** What we're aiming at, for a ping: an enemy in plain sight, something lying around, or a spot on the map */
+  private pingTarget(): Pick<PingEvent, 'p' | 'k' | 'item' | 'who'> | null {
+    const eye = this.camera.getWorldPosition(new THREE.Vector3());
+    const dir = this.camera.getWorldDirection(new THREE.Vector3());
+    const wall = this.physics?.castRay(eye, dir, PING_RANGE) ?? null;
+    const reach = wall?.toi ?? PING_RANGE;
+    const hitboxes: THREE.Object3D[] = [];
+    // (A cloaked enemy isn't given away: the ping lands on whatever is behind them.)
+    for (const [id, r] of this.remotes) if (!this.isAlly(id) && !r.cloaked && !this.players[id]?.spec) hitboxes.push(...r.hitboxes);
+    this.raycaster.set(eye, dir);
+    this.raycaster.far = reach;
+    const hit = this.raycaster.intersectObjects(hitboxes, false)[0];
+    const who = (hit?.object.userData as Partial<HitboxData> | undefined)?.playerId;
+    const enemy = who ? this.remotes.get(who) : undefined;
+    // Nor one hidden by smoke.
+    if (hit && who && enemy && !this.smoke.blocksLine(eye, hit.point)) {
+      return { k: 'enemy', who, p: toArr(enemy.position.clone().setY(enemy.position.y + 1)) };
+    }
+    const item = itemOnRay(this.pickups.list(), eye, dir, reach);
+    if (item) return { k: 'item', item: item.type, p: toArr(new THREE.Vector3(item.x, item.y, item.z)) };
+    return wall ? { k: 'go', p: toArr(eye.addScaledVector(dir, wall.toi)) } : null;
+  }
+
+  /** Mark what we're aiming at for the team (the ping key, a middle-click, or the touch button) */
+  markSpot(): void {
+    this.pinger.ping();
+  }
+
+  /** Hold the emote wheel open (touch: its button opens and closes it) */
+  openEmotes(): void {
+    if (!this.standing || this.roundOver || this.spectating || this.killcam || !(this.locked || this.touch)) return;
+    this.emotes.open();
+    this.hud.update({ emotePick: -1 });
+  }
+
+  /** Let go of the wheel: do what's picked, if anything */
+  closeEmotes(act: boolean): void {
+    if (!this.emotes.isOpen) return;
+    const picked = this.emotes.close();
+    this.hud.update({ emotePick: null });
+    if (act && picked) this.emote(picked.kind);
+  }
+
+  /** Wave, salute...: everyone sees it (we get its icon) */
+  emote(kind: EmoteKind): void {
+    this.closeEmotes(false);
+    const def = emoteOf(kind);
+    if (!def || !this.standing || this.roundOver || this.carryingFlag() || performance.now() - this.emotedAt < EMOTE_EVERY) return;
+    this.emotedAt = performance.now();
+    this.endCloak();
+    this.net.sendEvent({ type: 'emote', k: kind });
+    this.emotedShots = this.stats.shots;
+    this.hud.update({ emoting: def.icon });
+    setTimeout(() => { if (performance.now() - this.emotedAt >= def.length * 1000 - 50) this.hud.update({ emoting: null }); }, def.length * 1000);
   }
 
   /** Build the map for `spec`, replacing the current one. */
@@ -688,6 +939,11 @@ export class Game {
   requestPointerLock(): void {
     // Fullscreen first: it needs the click, and pointer lock doesn't once we're fullscreen.
     // Not inside Discord, which manages its own window.
+    if (padState.get().using && !this.touch) {
+      // A controller's buttons don't count as a click, which the browser wants for both.
+      this.enterFreeMouse();
+      return;
+    }
     if (!document.fullscreenElement) this.enterFullscreen();
     if (this.touch) this.startTouchPlay();
     else this.lockPointer();
@@ -728,7 +984,7 @@ export class Game {
   }
 
   setTouchFire(down: boolean): void {
-    if (down && this.locked && this.alive) {
+    if (down && this.locked && this.standing) {
       this.triggerHeld = true;
     } else {
       this.triggerHeld = false;
@@ -763,11 +1019,11 @@ export class Game {
   }
 
   touchReload(): void {
-    if (this.alive && this.locked) this.weapon.reload();
+    if (this.standing && this.locked) this.weapon.reload();
   }
 
   touchAbility(slot: number): void {
-    if (this.alive && this.locked) this.useAbility(slot);
+    if (this.standing && this.locked) this.useAbility(slot);
   }
 
   setTouchScoreboard(open: boolean): void {
@@ -799,15 +1055,21 @@ export class Game {
       },
       /** Look at a remote player's body or head. False if they aren't in sight (not joined, or dead). */
       aimAt: (id: string, part: 'body' | 'head' = 'body') => {
-        const box = this.remotes.get(id)?.hitboxes[part === 'head' ? 1 : 0];
-        if (!box) return false;
-        this.aimAtPoint(box.getWorldPosition(new THREE.Vector3()));
+        const r = this.remotes.get(id);
+        const box = r?.hitboxes[part === 'head' ? 1 : 0];
+        if (!r || !box) return false;
+        const at = box.getWorldPosition(new THREE.Vector3());
+        // The chest: the middle of the body's box is at the top of the legs, where a hit does less.
+        if (part === 'body') at.y += (at.y - r.position.y) / 3;
+        this.aimAtPoint(at);
         return true;
       },
+      /** The emote a remote player's model is doing, if any */
+      remoteEmote: (id: string) => this.remotes.get(id)?.emoting ?? null,
       aimAtPoint: (x: number, y: number, z: number) => this.aimAtPoint(new THREE.Vector3(x, y, z)),
       /** One pull of the trigger (or one flag swing). False if the gun couldn't fire (cooling down, reloading, empty). */
       fire: () => {
-        if (!this.alive || !this.joined || this.roundOver) return false;
+        if (!this.standing || !this.joined || this.roundOver) return false;
         let fired = false;
         if (this.carryingFlag()) {
           fired = this.weapon.trySwing(MELEE_COOLDOWN);
@@ -846,6 +1108,7 @@ export class Game {
         id: this.playerId,
         hp: this.hp,
         alive: this.alive,
+        down: this.revival.isDown,
         kills: this.kills,
         deaths: this.deaths,
         team: this.team,
@@ -866,9 +1129,11 @@ export class Game {
         carryingBomb: this.carryingBomb(),
         channel: this.channel ? { kind: this.channel.kind, t: this.channel.t } : null,
         sites: this.siteSpots(),
+        zones: this.zones?.places() ?? null,
         shield: this.shieldHp,
         maxHp: this.maxHp,
         claws: this.weapon.clawsMode,
+        pings: this.pinger.list(),
         slots: this.inventory.view(performance.now()).map((s) => s?.type ?? null),
         mapSeed: this.mapSpec.seed,
         mapSize: this.mapSpec.size,
@@ -891,8 +1156,9 @@ export class Game {
   }
 
   /**
-   * Discord's iframe may refuse pointer lock. Then aim with the free cursor instead (hidden over
-   * the game; look follows mouse movement, though it stops at the edge of the window). Esc pauses.
+   * Discord's iframe may refuse pointer lock, and a controller can't ask for it. Then aim with the free
+   * cursor instead (hidden over the game; look follows mouse movement, though it stops at the edge of the
+   * window). Esc pauses.
    */
   private freeMouse = false;
   /** When the mouse was last released (Esc), so the same press doesn't also close the menu */
@@ -963,7 +1229,12 @@ export class Game {
       else if (!this.touch) this.hud.toast('Click again to resume');
     }, { signal });
     document.addEventListener('pointerlockchange', () => {
-      if (this.freeMouse) return;
+      if (this.freeMouse) {
+        if (document.pointerLockElement !== canvas) return;
+        // Playing by controller, then clicked in with the mouse: it's captured after all.
+        this.freeMouse = false;
+        canvas.style.cursor = '';
+      }
       this.locked = document.pointerLockElement === canvas;
       this.player.setEnabled(this.locked);
       if (!this.locked) {
@@ -975,7 +1246,10 @@ export class Game {
       this.hud.update({ paused: !this.locked && this.joined && !this.inventoryOpen });
       this.syncKeyboardLock();
     }, { signal });
-    canvas.addEventListener('click', () => { if (!this.locked) this.requestPointerLock(); }, { signal });
+    canvas.addEventListener('click', () => {
+      if (!this.locked) this.requestPointerLock();
+      else if (this.freeMouse && !IN_DISCORD) this.lockPointer();
+    }, { signal });
 
     // On a Mac, some browsers report Ctrl+click as a right-click; crouching (Ctrl) and shooting must
     // still shoot. A real right-click while crouched must still aim, though: tell them apart by the
@@ -987,6 +1261,12 @@ export class Game {
       if (e.button === 2) rightFires = isFire(e);
       if (this.killcam) {
         if (this.locked && e.button === 0) this.skipKillcam();
+        return;
+      }
+      // (Middle-click would start the browser's autoscroll.)
+      if (e.button === 1 && this.locked) {
+        e.preventDefault();
+        this.markSpot();
         return;
       }
       if (this.spectating || this.watchingTeam) {
@@ -1025,24 +1305,18 @@ export class Game {
       const action = actionFor(e.code);
       // Keep bound keys (Tab, Space, ...) from also moving focus or scrolling the page.
       if (action && this.locked) e.preventDefault();
-      if (action === 'scoreboard') {
-        e.preventDefault();
-        this.hud.update({ scoreboardOpen: true, scoreboard: this.scoreRows() });
+      if (action === 'scoreboard') e.preventDefault();
+      // Between rounds the number keys vote for the next map.
+      const choice = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code);
+      if (choice >= 0 && this.emotes.isOpen) {
+        if (!e.repeat) this.emote(EMOTES[choice]!.kind);
+        return;
       }
-      if (action === 'jump' && !e.repeat && this.killcam) this.skipKillcam();
-      if (action === 'reload' && this.alive && this.locked) this.weapon.reload();
-      if (action === 'swap' && !e.repeat && this.locked) this.switchGun();
-      if (action === 'knife' && !e.repeat && this.locked) this.knife();
-      if (action === 'interact' && !e.repeat && this.locked) {
-        this.interactHeld = true;
-        this.interact();
+      if (choice >= 0 && this.game.ended?.choices && this.locked) {
+        if (!e.repeat) this.voteMap(choice);
+        return;
       }
-      const slot = action ? ABILITY_ACTIONS.indexOf(action) : -1;
-      if (slot >= 0 && !e.repeat && this.alive && this.locked) this.useAbility(slot);
-      if (action === 'inventory' && !e.repeat) {
-        if (this.inventoryOpen) this.closeInventory(true);
-        else this.openInventory();
-      }
+      if (action && !e.repeat) this.press(action);
       if (e.code === 'Escape' && this.inventoryOpen) this.closeInventory(false);
       else if (e.code === 'Escape' && this.freeMouse) this.exitFreeMouse();
       else if (e.code === 'Escape' && this.locked) {
@@ -1056,8 +1330,8 @@ export class Game {
       }
     }, { signal });
     window.addEventListener('keyup', (e) => {
-      if (actionFor(e.code) === 'scoreboard') this.hud.update({ scoreboardOpen: false });
-      if (actionFor(e.code) === 'interact') this.interactHeld = false;
+      const action = actionFor(e.code);
+      if (action) this.release(action);
     }, { signal });
 
     // Closing or reloading the tab mid-game (e.g. a stray Ctrl+W) asks first. Leaving through
@@ -1068,6 +1342,106 @@ export class Game {
       e.preventDefault();
       e.returnValue = '';
     }, { signal });
+  }
+
+  /** An action's key (or controller button) went down. Moving, jumping and crouching are read while held instead. */
+  private press(action: Action): void {
+    const playing = this.locked;
+    switch (action) {
+      case 'scoreboard': this.hud.update({ scoreboardOpen: true, scoreboard: this.scoreRows() }); break;
+      case 'jump': if (this.killcam) this.skipKillcam(); break;
+      case 'reload': if (playing && this.standing) this.weapon.reload(); break;
+      case 'swap': if (playing) this.switchGun(); break;
+      case 'knife': if (playing) this.knife(); break;
+      case 'ping': if (playing) this.markSpot(); break;
+      case 'emote': if (playing) this.openEmotes(); break;
+      case 'interact':
+        if (!playing) break;
+        this.interactHeld = true;
+        this.interact();
+        break;
+      case 'inventory':
+      case 'shop':
+        if (this.inventoryOpen) this.closeInventory(true);
+        else if (action === 'shop') this.openShop();
+        else this.openInventory();
+        break;
+      default: {
+        const slot = ABILITY_ACTIONS.indexOf(action);
+        if (slot >= 0 && playing && this.standing) this.useAbility(slot);
+      }
+    }
+  }
+
+  private release(action: Action): void {
+    if (action === 'scoreboard') this.hud.update({ scoreboardOpen: false });
+    if (action === 'interact') this.interactHeld = false;
+    if (action === 'emote') this.closeEmotes(true);
+  }
+
+  /** The controller, playing through the same actions (gamepad.ts) */
+  private bindPad(signal: AbortSignal): PadInput {
+    return new PadInput({
+      context: () => (!this.joined ? 'menu' : this.inventoryOpen ? 'panel' : !this.locked ? 'menu' : this.killcam ? 'killcam'
+        : this.game.ended?.choices ? 'vote' : this.spectating || this.watchingTeam ? 'watching' : 'play'),
+      press: (action) => {
+        // One button for both: the shop while it's open.
+        this.press(action === 'inventory' && this.shopOpens() ? 'shop' : action);
+      },
+      release: (action) => this.release(action),
+      canInteract: () => {
+        const { gunPrompt, snd, horde } = this.hud.get();
+        return !!gunPrompt || !!snd?.prompt || !!snd?.channel || horde?.down?.state === 'reach';
+      },
+      trigger: (down) => {
+        this.triggerHeld = down && this.locked;
+        if (!down) this.weapon.releaseTrigger();
+      },
+      aim: (down) => { this.aimHeld = down && this.locked; },
+      jump: (down) => this.setTouchJump(down),
+      crouch: () => this.tapTouchCrouch(),
+      move: (push, sprint) => {
+        this.player.touchMove = push;
+        this.player.touchSprint = sprint;
+      },
+      look: (right, up) => {
+        // (The emote wheel reads it like the mouse, in pixels.)
+        if (this.player.mouseTaken?.(right * 300, -up * 300)) return;
+        this.player.look(-right * this.player.lookScale, up * this.player.lookScale);
+      },
+      slowdown: () => this.aimSlowdown(),
+      menu: () => {
+        if (this.inventoryOpen) this.closeInventory(true);
+        else if (!this.locked) this.requestPointerLock();
+        else if (this.freeMouse) this.exitFreeMouse();
+        else if (document.pointerLockElement) document.exitPointerLock();
+        else this.pauseTouchPlay();
+      },
+      close: () => this.closeInventory(true),
+      skip: () => this.skipKillcam(),
+      watch: (step) => this.cycleSpectate(step),
+      vote: (choice) => this.voteMap(choice),
+      found: () => this.hud.toast(`Controller connected — ${buttonName('menu')} starts and pauses`),
+    }, signal);
+  }
+
+  /** How much slower a controller turns: with an enemy we can see near the crosshair. */
+  private aimSlowdown(): number {
+    if (!this.standing || this.roundOver) return 1;
+    const eye = this.camera.getWorldPosition(_padEye);
+    const dir = this.camera.getWorldDirection(_padDir);
+    let least = 1;
+    for (const [id, r] of this.remotes) {
+      // (Nothing is given away about those behind a wall, in smoke or cloaked.)
+      if (!r.alive || r.cloaked || this.players[id]?.spec || this.isAlly(id)) continue;
+      const to = _padTo.copy(r.position).setY(r.position.y + 1.1).sub(eye);
+      const distance = to.length();
+      const s = slowdown(dir.angleTo(to), distance);
+      if (s >= least) continue;
+      const wall = this.physics?.castRay(eye, to.divideScalar(distance), distance - 0.4);
+      if (!wall && !this.smoke.blocksLine(eye, r.position.clone().setY(r.position.y + 1.1))) least = s;
+    }
+    return least;
   }
 
   async start(): Promise<void> {
@@ -1105,6 +1479,7 @@ export class Game {
     if (MODES[this.mode].teams) this.setTeam(this.resume?.team ?? await this.pickTeam());
     if (this.mode === 'ctf') this.flagField = new FlagField(this.scene);
     if (this.mode === 'snd') this.bombField = new BombField(this.scene);
+    if (this.mode === 'dom') this.zones = new Zones(this.zoneApi);
     if (info) this.hud.update({ match: { roomName: info.name, startedAt: info.createdAt } });
     this.hud.update({ mode: this.mode, rules: this.rules });
     if (this.disposed) return;
@@ -1118,6 +1493,7 @@ export class Game {
 
     this.joined = true;
     this.joinedAt = performance.now();
+    this.career.start();
     this.hud.update({ connecting: false, paused: !this.locked });
     this.saveSession();
   }
@@ -1134,6 +1510,7 @@ export class Game {
   }
 
   private setTeam(team: Team): void {
+    if (team !== this.team) this.pinger.clear();
     this.team = team;
     this.color = teamInfo(team, this.mode).color;
     this.hud.update({ team });
@@ -1188,6 +1565,7 @@ export class Game {
   startSpectating(): void {
     if (this.spectating || !this.joined) return;
     this.spectating = true;
+    this.endDown();
     this.specFree = false;
     this.specTarget = null;
     void this.dropFlag();
@@ -1385,6 +1763,10 @@ export class Game {
       creditKill: (killerId, victimTeam) => this.creditKiller(killerId, victimTeam),
       finishRound: (g, winner, name, reason) => this.finishRound(g, winner, name, reason),
       sites: () => this.siteSpots(),
+      zones: () => {
+        const at = this.zones?.places();
+        return at ? this.zones!.view().map((z) => ({ ...z, ...at[z.id] })) : null;
+      },
       roundSpawn: (id, team) => this.roundSpawnFor(id, team),
       endSndRound: (g, winner, why) => this.endSndRound(g, winner, why),
       headcount: () => this.headcount(),
@@ -1403,7 +1785,7 @@ export class Game {
         return { end: t.end, duration: t.duration };
       },
       botRoster: () => this.botRoster,
-      firesAt: (x, y, z) => this.fires.burning(new THREE.Vector3(x, y, z)).map((f) => ({ owner: f.owner, center: f.center })),
+      firesAt: (x, y, z) => this.fires.burning(new THREE.Vector3(x, y, z)).map((f) => ({ owner: f.owner, center: f.center, damage: f.damage, kind: f.kind })),
       notify: (text) => this.hud.toast(text),
       barriers: () => this.walls.list(),
       sightBlocked: (ax, ay, az, bx, by, bz) => {
@@ -1426,7 +1808,7 @@ export class Game {
    * A bot we play throws something. It goes out as the bot's event, which comes back to us and is drawn
    * like anyone's; a grenade's blast is ours to time and send for it.
    */
-  private throwAs(botId: string, kind: 'grenade' | 'smoke' | 'molotov' | 'flash', eye: THREE.Vector3, dir: readonly [number, number, number]): void {
+  private throwAs(botId: string, kind: BotThrow, eye: THREE.Vector3, dir: readonly [number, number, number]): void {
     const { o, v } = throwVectors(eye, dir);
     const id = randomId(8);
     this.net.sendEventAs(botId, { type: kind, id, o, v });
@@ -1445,11 +1827,14 @@ export class Game {
     return {
       name: this.name,
       color: this.color,
+      ...(this.avatar ? { av: this.avatar } : {}),
       ...(this.team ? { team: this.team } : {}),
       gun: this.weapon.gun,
+      ...(this.career.level !== null ? { lv: this.career.level, look: lookKey(this.career.look) } : {}),
       ...this.poseState(),
       hp: Math.max(0, this.hp),
       alive: this.alive,
+      ...(this.revival.until !== null ? { down: this.revival.until } : {}),
       kills: this.kills,
       deaths: this.deaths,
       ...this.stats,
@@ -1523,6 +1908,7 @@ export class Game {
       this.remotes.delete(id);
     }
     this.remoteSteps.delete(id);
+    this.pinger.forget(id);
     delete this.players[id];
   }
 
@@ -1615,20 +2001,39 @@ export class Game {
       const arc = simulateGrenade(fromArr(evt.o), fromArr(evt.v), this.world.colliders, 'smoke', this.world.terrainAt);
       this.grenades.launch(evt.id, arc);
       this.pendingSmokes.push({ id: evt.id, at: performance.now() + arc.duration * 1000, p: arc.end });
-    } else if (evt.type === 'molotov' || evt.type === 'flash') {
+    } else if (evt.type === 'molotov' || evt.type === 'flash' || evt.type === 'spit') {
       if (evt.from === this.playerId || !evt.o || !evt.v) return;
       const arc = simulateGrenade(fromArr(evt.o), fromArr(evt.v), this.world.colliders, 'impact', this.world.terrainAt);
       this.grenades.launch(evt.id, arc);
       this.pendingThrown.push({ id: evt.id, kind: evt.type, owner: evt.from, at: performance.now() + arc.duration * 1000, p: arc.end });
     } else if (evt.type === 'turret') {
       if (evt.from === this.playerId) return;
-      const color = new THREE.Color(this.players[evt.from]?.color ?? evt.c ?? '#9aa6b8').getHex();
+      const color = new THREE.Color(shownColor(this.players[evt.from]?.color ?? evt.c ?? '#9aa6b8')).getHex();
       this.turrets.place(evt.id, evt.from, evt.x, evt.y, evt.z, evt.yaw, evt.until, color);
       sfx.playAbility(this.soundAt(new THREE.Vector3(evt.x, evt.y, evt.z)));
     } else if (evt.type === 'mine') {
       // Quietly: enemies only find out by seeing it.
       if (evt.from === this.playerId) return;
       this.addMine(evt.id, evt.from, evt.x, evt.y, evt.z, evt.until);
+    } else if (evt.type === 'revive') {
+      if (!this.isAlly(evt.from) && evt.from !== this.playerId) return;
+      const who = (id: string) => (id === this.playerId ? 'You' : this.players[id]?.name ?? 'Someone');
+      if (evt.who === this.playerId && this.revival.isDown) {
+        this.getUp(REVIVE_HEALTH);
+        this.hud.toast(`${who(evt.from)} got you up`);
+      } else {
+        this.hud.pushInfo(`${who(evt.from)} got ${who(evt.who)} back up`);
+      }
+    } else if (evt.type === 'ping') {
+      this.pinger.onEvent(evt);
+    } else if (evt.type === 'emote') {
+      const def = emoteOf(evt.k);
+      const r = this.remotes.get(evt.from);
+      if (!def || !r) return;
+      r.playEmote(def.kind);
+      if (this.standing && r.position.distanceTo(this.player.position) < 25) {
+        this.hint('emote', () => `${this.players[evt.from]?.name ?? 'Someone'} says hi — ${this.touch ? 'tap ☺' : `hold ${inputName('emote')}`} for emotes`);
+      }
     } else if (evt.type === 'scan') {
       if (evt.from === this.playerId || !evt.p) return;
       const at = fromArr(evt.p);
@@ -1663,6 +2068,7 @@ export class Game {
       if (evt.killer === this.playerId && evt.victim !== this.playerId) {
         sfx.playKill();
         this.hud.killConfirm(victim.name, !!evt.head);
+        buzz(BUZZ.kill);
         // (Horde heals at the end of each wave instead: a kill a second would make everyone unkillable.)
         if (this.mode !== 'hrd') this.healForKill();
         this.onOwnKill(evt.victim, evt.head, t);
@@ -1752,7 +2158,7 @@ export class Game {
   /** Every kill gives back half of full health (never above full), as a reward for winning the fight. */
   /** Heal up to full health, with the green "+N" on the HUD. */
   private heal(amount: number): void {
-    if (!this.alive || this.roundOver) return;
+    if (!this.standing || this.roundOver) return;
     const gain = Math.min(amount, this.maxHp - this.hp);
     if (gain <= 0) return;
     this.hp += gain;
@@ -1774,6 +2180,7 @@ export class Game {
   private onOwnKill(victim: string, head: boolean, t: number): void {
     if (this.roundOver) return;
     if (isBotId(victim)) this.botKills++;
+    if (this.mode === 'hrd') this.shop.onKill(this.players[victim]?.kind);
     let stoppedCarrier = false;
     if (this.team) {
       const drop = this.lastDrop[this.team];
@@ -1782,6 +2189,7 @@ export class Game {
     }
     if (this.carry) this.carry.kills++;
     const { chain, streak } = this.moments.onKill(t, { head, stoppedCarrier });
+    if (chain === 2) this.career.noteMultikill();
     this.announceKill(chain, streak);
   }
 
@@ -1811,6 +2219,7 @@ export class Game {
     this.kills = s.kills;
     this.deaths = s.deaths;
     this.stats = { ...EMPTY_STATS, ...s.stats };
+    this.shop.restore(s.shop);
     this.lastStatsKey = '';
     this.hud.update({ myMatch: this.myMatch });
     this.net.sendState({ kills: this.kills, deaths: this.deaths, ...this.stats })
@@ -1824,6 +2233,7 @@ export class Game {
     rememberSession({
       roomCode: this.roomCode, playerId: this.playerId, team: this.team, round: this.game.round,
       kills: this.kills, deaths: this.deaths, stats: { ...this.stats },
+      ...(this.mode === 'hrd' ? { shop: this.shop.save() } : {}),
     });
   }
 
@@ -1847,7 +2257,7 @@ export class Game {
       if (!sameRules(rules, this.rules)) this.setRules(rules, !first);
     }
     // Build the next round's map while the results are up.
-    if (next.ended?.nextSeed) prefetchMap(specForMode({ ...this.mapSpec, seed: normalizeSeed(next.ended.nextSeed) || CLASSIC_SEED }, this.rules.base));
+    if (next.ended?.nextSeed) prefetchMap(this.specFor(next.ended.nextSeed));
 
     if (next.ended && (first || !prev.ended || newRound)) {
       this.endedAt = next.ended.at ?? this.net.serverNow();
@@ -1861,7 +2271,7 @@ export class Game {
       this.hud.announce('OVERTIME', 'Level at the buzzer — the next point wins', 3500);
       sfx.playLeadGained();
     }
-    if (newRound) this.startRound();
+    if (newRound) this.startRound(!!prev.warm);
 
     if (this.mode === 'ctf') {
       const now = performance.now();
@@ -1888,6 +2298,7 @@ export class Game {
     if (this.mode === 'snd') this.onSnd(prev.snd, next.snd, first);
     if (this.mode === 'inf' && first) this.joinInfection(resumed);
     if (this.mode === 'hrd') this.onHorde(prev.horde, next.horde, first);
+    if (!first && !newRound) this.zones?.changed(prev.dom, next.dom);
     this.refreshScore();
   }
 
@@ -1906,8 +2317,24 @@ export class Game {
     const won = people && ended.winner !== 'draw' && (this.team ? ended.winner === this.team : ended.winner === this.playerId);
     const kills = this.kills - this.botKills + Math.floor(this.botKills / 4);
     // The database rules cap what one round can add (see leaderboard.ts); over the cap the whole round would be refused.
-    recordRound(this.profileId, this.name, { kills: Math.max(0, Math.min(100, kills)), deaths: Math.min(100, this.deaths), captures: Math.min(10, this.stats.captures), won }, this.guildId)
+    const result = { kills: Math.max(0, Math.min(100, kills)), deaths: Math.min(100, this.deaths), captures: Math.min(10, this.stats.captures), won };
+    this.finishCareer(ended.winner, scoreOf({ ...result, wins: won ? 1 : 0 }));
+    recordRound(this.profileId, this.name, result, this.guildId)
       .catch((err: unknown) => console.warn('Could not update the leaderboard', err));
+  }
+
+  /** The round's part in our challenges and level, shown with the results. `score`: what it adds to the leaderboard. */
+  private finishCareer(winner: string, score: number): void {
+    const { round } = this.game;
+    const won = winner === (this.team ?? this.playerId);
+    if (won && this.mode === 'hrd') this.career.noteWave(this.game.horde?.wave ?? 0);
+    const { headshots, damage, best, captures } = this.stats;
+    this.career.finishRound({
+      kills: this.kills, headshots, damage: Math.round(damage), streak: best, won,
+      captures: this.mode === 'ctf' ? captures : 0, bombs: this.mode === 'snd' ? captures : 0,
+    }, score).then((gains) => {
+      if (this.game.round === round) this.hud.update({ gains });
+    }).catch((err: unknown) => console.warn('Could not count the round', err));
   }
 
   private announceWinner(): void {
@@ -1935,7 +2362,7 @@ export class Game {
       this.hud.pushInfo(`${who(is.carrier)} took the ${flag}`);
       if (is.carrier === this.playerId) {
         sfx.playPickup();
-        this.hud.announce('FLAG TAKEN', `Guns stowed — swing the flag to fight · run it home · ${this.touch ? '✋' : keyLabel(keyFor('interact'))} to drop it`);
+        this.hud.announce('FLAG TAKEN', `Guns stowed — swing the flag to fight · run it home · ${this.touch ? '✋' : inputName('interact')} to drop it`);
       } else if (ours) {
         sfx.playDenied();
         this.hud.announce('YOUR FLAG IS GONE', `${who(is.carrier)} has it`);
@@ -1957,14 +2384,19 @@ export class Game {
   }
 
   /** A new round began (on a new map): everyone resets their own score and respawns. */
-  private startRound(): void {
+  /** @param warmedUp the last was a warm-up: this is the match itself, starting */
+  private startRound(warmedUp = false): void {
     this.stopReplay();
     this.hud.clearToasts();
+    this.pinger.clear();
     this.kills = 0;
     this.botKills = 0;
     this.applyLoadout();
     this.deaths = 0;
     this.stats = { ...EMPTY_STATS };
+    this.shop.reset();
+    this.career.resetRound();
+    this.hud.update({ gains: null });
     this.myMatch = { ...EMPTY_MY_MATCH };
     this.flagHomeToast = false;
     this.moments.reset();
@@ -1997,7 +2429,8 @@ export class Game {
     this.hud.update({ cloaked: false });
     void this.net.sendState({ kills: 0, deaths: 0, shield: false, cloak: false, moment: null, ...this.stats });
     const map = this.hud.get().map;
-    this.hud.toast(`Round ${this.game.round + 1}${map ? ` · ${map.name}` : ''} — ${zombieMode(this.mode) ? 'find a spot to hold' : 'fight!'}`);
+    this.hud.toast(warmedUp ? `The match is on — ${zombieMode(this.mode) ? 'find a spot to hold' : 'fight!'}`
+      : `Round ${this.game.round + 1}${map ? ` · ${map.name}` : ''} — ${zombieMode(this.mode) ? 'find a spot to hold' : 'fight!'}`);
     sfx.playRoundStart();
   }
 
@@ -2040,6 +2473,11 @@ export class Game {
     else if (this.mode !== 'snd' && this.bombField) {
       this.bombField.dispose();
       this.bombField = null;
+    }
+    if (this.mode === 'dom') this.zones ??= new Zones(this.zoneApi);
+    else {
+      this.zones?.dispose();
+      this.zones = null;
     }
     this.sitesKey = '';
     this.sndKey = '';
@@ -2126,6 +2564,68 @@ export class Game {
     return (RESULTS_TIME + (this.game.ended?.mvp ? MVP_TIME : 0)) * 1000;
   }
 
+  /**
+   * The map of a later round here, on `seed`. The size and version are the room's: the classic map's own
+   * spec has version 0, which no build can make another map with.
+   */
+  private specFor(seed: string): MapSpec {
+    const { size = this.mapSpec.size, gen = this.mapSpec.gen || GENERATOR_VERSION } = this.game;
+    return specForMode({ seed: normalizeSeed(seed) || CLASSIC_SEED, size, gen }, this.rules.base);
+  }
+
+  /** The next round, from zero, on map `seed` (inside a transaction). */
+  private beginRound(g: GameState, seed: string): void {
+    g.round += 1;
+    g.seed = seed;
+    g.size ??= this.mapSpec.size;
+    g.gen ??= this.mapSpec.gen || GENERATOR_VERSION;
+    // The next map follows the mode: asymmetric, unless it's Capture the Flag.
+    if (asymFor(this.rules.base) && seed !== CLASSIC_SEED) g.asym = true;
+    else delete g.asym;
+    delete g.mapHash;
+    g.startedAt = this.net.serverNow();
+    delete g.ended;
+    delete g.overtime;
+    if (g.warm) delete g.warm;
+    g.score = {};
+    g.flags = {};
+    delete g.snd;
+    delete g.inf;
+    delete g.horde;
+    delete g.dom;
+  }
+
+  /** Vote for the next map (`i`: which of the choices), while the results are up. */
+  voteMap(i: number): void {
+    const { round, ended } = this.game;
+    if (!ended?.choices?.[i] || ended.votes?.[this.playerId] === i) return;
+    sfx.playChannelTick();
+    this.net.mutateGame((g) => g.round === round && !!g.ended && castVote(g.ended, this.playerId, i))
+      .catch((err: unknown) => console.warn('Could not vote for a map', err));
+  }
+
+  /** Alone in the room, the round is a warm-up; with company, the match starts (see warmup.ts). */
+  private updateWarmUp(): void {
+    const { warm, round, ended } = this.game;
+    if (warm === false || ended || !this.gameLoaded || !this.joined || this.offline) return;
+    const players = Object.entries(this.players).filter(([id, p]) => !p.npc && !(id === this.playerId ? this.spectating : p.spec)).length;
+    // Say so as they arrive.
+    const starting = !!warm && players > 1;
+    if (starting && !this.warmStarting) this.hud.toast(`Match starts in ${WARM_START} seconds`);
+    this.warmStarting = starting;
+    const call = this.warmUp.decide({ warm: !!warm, mode: this.mode, players, scored: this.hasPoints(this.game), now: performance.now() / 1000 });
+    if (!call || this.warmBusy || !this.isLeader() || performance.now() - this.joinedAt < REFEREE_GRACE_MS) return;
+    this.warmBusy = true;
+    this.net.mutateGame((g) => {
+      if (g.round !== round || g.ended || g.warm === false || !!g.warm !== (call === 'start')) return false;
+      if (call === 'warm') g.warm = true;
+      else this.beginRound(g, g.seed ?? this.mapSpec.seed);
+      return true;
+    })
+      .catch((err: unknown) => console.warn('Could not update the warm-up', err))
+      .finally(() => { this.warmBusy = false; });
+  }
+
   /** Whoever's intermission runs out first starts the next round, on the map picked when the last one ended. */
   private requestNextRound(): void {
     const round = this.game.round;
@@ -2135,43 +2635,29 @@ export class Game {
     this.net.mutateGame((g) => {
       if (g.round !== round || !g.ended) return false;
       seed = g.ended.nextSeed || randomSeed();
-      g.round = round + 1;
-      g.seed = seed;
-      g.size ??= this.mapSpec.size;
-      g.gen ??= this.mapSpec.gen;
-      // The next map follows the mode: asymmetric, unless it's Capture the Flag.
-      if (asymFor(this.rules.base) && seed !== CLASSIC_SEED) g.asym = true;
-      else delete g.asym;
-      delete g.mapHash;
-      g.startedAt = this.net.serverNow();
-      delete g.ended;
-      g.score = {};
-      g.flags = {};
-      delete g.snd;
-      delete g.inf;
-      delete g.horde;
+      this.beginRound(g, seed);
       return true;
     })
       .then((committed) => {
         if (!committed) return;
         // The lobby should list the new map. (The old map's pickups are cleared by the leader when it
         // starts the round, so they can't be swept away after its spawner has restocked the new map.)
-        this.net.setLobbyMap(specForMode({ ...this.mapSpec, seed: normalizeSeed(seed) || CLASSIC_SEED }, this.rules.base))
+        this.net.setLobbyMap(this.specFor(seed))
           .catch((err: unknown) => console.warn('Could not update the lobby map', err));
       })
       .catch((err: unknown) => console.warn('Could not start the next round', err));
   }
 
   /**
-   * Mark the round as over (inside a transaction). Also picks the next map and the MVP here,
+   * Mark the round as over (inside a transaction). Also picks the maps to vote on and the MVP here,
    * so every client shows the same ones.
    */
   private finishRound(g: GameState, winner: string, name: string, reason: 'time' | 'score'): void {
-    const current = g.seed ?? this.mapSpec.seed;
-    let nextSeed = randomSeed();
-    while (nextSeed === current) nextSeed = randomSeed();
+    // Nothing counts in a warm-up.
+    if (g.warm) return;
+    const choices = mapChoices(g.seed ?? this.mapSpec.seed, randomSeed);
     const mvp = this.pickMvp();
-    g.ended = { winner, name, reason, at: this.net.serverNow(), nextSeed, ...(mvp ? { mvp } : {}) };
+    g.ended = { winner, name, reason, at: this.net.serverNow(), choices, nextSeed: leading({ choices })!, ...(mvp ? { mvp } : {}) };
   }
 
   /** End the round if `winner` (a player id in FFA, a team otherwise) is still in this one. */
@@ -2195,6 +2681,27 @@ export class Game {
       if (score >= limit || g.overtime) this.finishRound(g, team, TEAM_INFO[team].name, g.overtime ? 'time' : 'score');
       return true;
     }).catch((err: unknown) => console.warn('Could not add score', err));
+  }
+
+  /** Domination's points (inside a transaction): first to the limit wins, or ahead in overtime; level there, it goes on. */
+  private payTeams(g: GameState, red: number, blue: number): void {
+    const score = { red: (g.score.red ?? 0) + red, blue: (g.score.blue ?? 0) + blue };
+    Object.assign(g.score, score);
+    if (score.red === score.blue || (!g.overtime && Math.max(score.red, score.blue) < this.rules.limit)) return;
+    const team: Team = score.red > score.blue ? 'red' : 'blue';
+    this.finishRound(g, team, TEAM_INFO[team].name, g.overtime ? 'time' : 'score');
+  }
+
+  /** Everyone on their feet, for Domination's zones */
+  private zoneBodies(): { id: string; team: Team | null; x: number; y: number; z: number }[] {
+    const out = Object.entries(this.players)
+      .filter(([id, p]) => id !== this.playerId && !p.spec && isUp(p))
+      .map(([id, p]) => ({ id, team: p.team ?? null, x: p.x, y: p.y, z: p.z }));
+    if (this.joined && !this.spectating && this.standing) {
+      const { x, y, z } = this.player.position;
+      out.push({ id: this.playerId, team: this.team, x, y, z });
+    }
+    return out;
   }
 
   /** Who's ahead right now: a team, a player id, or 'draw'. */
@@ -2223,7 +2730,7 @@ export class Game {
   private checkTimeLimit(): void {
     const g = this.game;
     // Horde has no clock: the waves end it.
-    if (this.mode === 'hrd') return;
+    if (this.mode === 'hrd' || g.warm) return;
     if (this.roundOver || !g.startedAt || this.timeUpRequested === g.round) return;
     if (!this.timeIsUp()) return;
     // S&D rounds are one life each: the one being fought is played out, and the match ends after it.
@@ -2508,7 +3015,9 @@ export class Game {
 
     let clock: HudState['clock'] = null;
     const snd = this.sndView(now);
-    if (horde) {
+    if (g.warm && canWarmUp(this.mode)) {
+      clock = { left: this.rules.minutes * 60, urgent: false, warm: true };
+    } else if (horde) {
       // Horde has no round clock: only the break before each wave counts down.
       if (!g.ended && horde.phase === 'break') clock = { left: horde.startsIn, urgent: horde.startsIn <= 3 };
     } else if (snd && !g.ended) {
@@ -2522,10 +3031,12 @@ export class Game {
 
     const matchEnd = this.matchEndView(now);
     const playerCount = Object.values(this.players).filter((p) => !p.spec && !p.npc).length;
-    const key = JSON.stringify([score, flags, clock, matchEnd, playerCount, snd, inf, horde]);
+    // (In steps: the bar glides between them.)
+    const zones = this.zones?.view().map((z) => ({ ...z, progress: Math.round(z.progress * 20) / 20 })) ?? null;
+    const key = JSON.stringify([score, flags, clock, matchEnd, playerCount, snd, inf, horde, zones]);
     if (key === this.lastScoreKey) return;
     this.lastScoreKey = key;
-    this.hud.update({ score, flags, clock, matchEnd, playerCount, snd, inf, horde });
+    this.hud.update({ score, flags, clock, matchEnd, playerCount, snd, inf, horde, zones });
   }
 
   private matchEndView(now: number): MatchEnd | null {
@@ -2544,6 +3055,7 @@ export class Game {
     const top = this.scoreRows().slice(0, 3).map((r) => ({
       name: r.name,
       color: r.color,
+      avatar: r.avatar,
       score: ctf ? `${r.captures} cap · ${r.kills} K` : this.mode === 'snd' ? `${r.kills} K · ${r.captures} obj` : `${r.kills} K / ${r.deaths} D`,
     }));
     const mvp = ended.mvp
@@ -2573,17 +3085,30 @@ export class Game {
       nextIn: Math.max(0, Math.ceil((phaseEnds - now) / 1000)),
       nextMapIn: Math.max(0, Math.ceil((this.endedAt + this.intermissionMs() - now) / 1000)),
       nextMap: next,
+      vote: ended.choices ? this.voteView(ended.choices) : null,
     };
   }
 
-  private nextMapCache: { seed: string; name: string } | null = null;
+  private voteView(choices: string[]): MapVoteView {
+    const ended = this.game.ended!;
+    const votes = tally(ended);
+    const next = leading(ended);
+    const current = this.game.seed ?? this.mapSpec.seed;
+    return {
+      options: choices.map((raw, i) => {
+        const { name, seed } = this.mapInfo(raw);
+        return { seed, name, spec: this.specFor(raw), same: raw === current, votes: votes[i] ?? 0, next: raw === next };
+      }),
+      mine: ended.votes?.[this.playerId] ?? null,
+    };
+  }
+
+  private readonly mapNames = new Map<string, string>();
   /** Theme name for a seed; generated once, since the HUD asks every frame. */
   private mapInfo(seed: string): { name: string; seed: string } {
-    if (this.nextMapCache?.seed !== seed) {
-      this.nextMapCache = { seed, name: mapName(seed) };
-      return { name: this.nextMapCache.name, seed: normalizeSeed(seed) || CLASSIC_SEED };
-    }
-    return { name: this.nextMapCache.name, seed: normalizeSeed(seed) || CLASSIC_SEED };
+    let name = this.mapNames.get(seed);
+    if (name === undefined) this.mapNames.set(seed, name = mapName(seed));
+    return { name, seed: normalizeSeed(seed) || CLASSIC_SEED };
   }
 
   // ---------------------------------------------------------------- capture the flag
@@ -2741,7 +3266,7 @@ export class Game {
   /** Held where we stand: S&D's freeze before a round, or while planting or defusing */
   private get frozen(): boolean {
     const snd = this.snd;
-    return !!this.channel || (!!snd && phaseOf(snd, this.net.serverNow()) === 'freeze');
+    return !!this.channel || this.revival.busy || (!!snd && phaseOf(snd, this.net.serverNow()) === 'freeze');
   }
 
   /** S&D: out of this round (dead, not spectating), so we watch a teammate until the next one */
@@ -2808,7 +3333,7 @@ export class Game {
     const attacking = this.team === s.atk;
     const title = sidesSwapped(s.n, this.rules.limit) ? 'SIDES SWITCHED' : `ROUND ${s.n + 1}`;
     const sub = !attacking ? 'Defend sites A and B'
-      : s.bomb.by === this.playerId ? `You have the bomb — plant it at A or B (hold ${this.touch ? '✋' : keyLabel(keyFor('interact'))})`
+      : s.bomb.by === this.playerId ? `You have the bomb — plant it at A or B (hold ${this.touch ? '✋' : inputName('interact')})`
         : 'Attack — get the bomb to site A or B';
     this.hud.announce(title, sub, 3200);
     sfx.playRoundStart();
@@ -2817,6 +3342,7 @@ export class Game {
   /** Out of the current round without dying (joined or switched team mid-round): back in the next one. */
   private sitOut(): void {
     if (this.spectating || !this.alive) return;
+    this.endDown();
     this.alive = false;
     this.hp = 0;
     this.respawnTimer = Infinity;
@@ -2857,7 +3383,7 @@ export class Game {
     if (b.at === 'carried') {
       if (b.carrier === this.playerId) {
         sfx.playPickup();
-        this.hud.announce('YOU HAVE THE BOMB', `Plant it at A or B — hold ${this.touch ? '✋' : keyLabel(keyFor('interact'))} on the site`);
+        this.hud.announce('YOU HAVE THE BOMB', `Plant it at A or B — hold ${this.touch ? '✋' : inputName('interact')} on the site`);
       } else if (attacking && a?.at === 'ground') {
         this.hud.pushInfo(`${who(b.carrier)} picked up the bomb`);
       }
@@ -2914,7 +3440,7 @@ export class Game {
       const team = me ? this.team : p.team;
       if (!team) continue;
       heads[team].size++;
-      if (me ? this.alive : p.alive) heads[team].alive++;
+      if (me ? this.standing : isUp(p)) heads[team].alive++;
     }
     return heads;
   }
@@ -3148,7 +3674,7 @@ export class Game {
     const carrier = b?.at === 'carried' && bomb === 'carried' ? this.players[b.carrier]?.name || 'Someone' : null;
     const action = this.sndAction();
     const ch = this.channel;
-    const key = this.touch ? '✋' : keyLabel(keyFor('interact'));
+    const key = this.touch ? '✋' : inputName('interact');
     return {
       round: s.n + 1,
       attackers: s.atk,
@@ -3207,7 +3733,7 @@ export class Game {
       this.hud.toast('The infection is out — you join the zombies');
       return;
     }
-    const swipe = this.touch ? 'tap ●' : 'click';
+    const swipe = this.touch ? 'tap ●' : fireName();
     this.hud.announce(how === 'alpha' ? 'YOU ARE PATIENT ZERO' : "YOU'VE TURNED", `Claws only — ${swipe} to swipe · infect every survivor`, 3500);
     sfx.playGrowl(1.2);
   }
@@ -3370,7 +3896,8 @@ export class Game {
       } else if (now >= due) {
         this.growlAt.set(id, now + interval * (0.5 + Math.random()));
         const heard = this.seenThrough(id) ? { volume: 0.6, at: undefined } : this.heardFrom(r.position);
-        if (heard) sfx.playGrowl(heard.volume, heard.at);
+        const kind = r.zombieKind;
+        if (heard) sfx.playGrowl(heard.volume * (kind === 'boss' ? 1.6 : 1), heard.at, kind ? ZOMBIE_KINDS[kind].growl : 1);
       }
     }
   }
@@ -3395,10 +3922,14 @@ export class Game {
     sfx.playLeadGained();
     this.bots.hordeBreak();
     if (this.spectating || !this.joined) return;
+    this.hud.toast(`+${this.shop.onWave(wave)} points`);
+    this.career.noteWave(wave);
+    this.hint('shop', () => `Spend your points between waves: ${this.touch ? 'tap them' : inputName('shop')}`);
     if (!this.alive) {
       this.respawn();
       return;
     }
+    if (this.revival.isDown) this.getUp(1);
     this.heal(this.maxHp);
     this.weapon.takeAmmo();
   }
@@ -3415,12 +3946,21 @@ export class Game {
         this.hud.announce(last ? 'FINAL WAVE' : `WAVE ${rec.wave}`, `${rec.left} zombies${last ? ' — hold on!' : ''}`, 3000);
         sfx.playRoundStart();
         sfx.playGrowl(1);
+        // Shop's closed: back to it.
+        if (this.hud.get().shopOpen) this.closeInventory(true);
       } else if (now < rec.at) {
         const left = Math.ceil((rec.at - now) / 1000);
         if (left !== this.lastTick && left > 0 && left <= 3) sfx.playChannelTick();
         this.lastTick = left;
       }
     }
+    const boss = this.roundOver ? null : this.boss();
+    if (boss && !this.bossUp) {
+      this.hud.announce(boss.name.toUpperCase(), 'Bring it down together', 3500);
+      sfx.playGrowl(1.6, undefined, ZOMBIE_KINDS.boss.growl);
+    }
+    this.bossUp = !!boss;
+    if (!this.roundOver) this.revival.update();
     this.refereeHorde();
   }
 
@@ -3434,7 +3974,8 @@ export class Game {
     if (performance.now() - this.joinedAt < REFEREE_GRACE_MS) return;
     const g = this.game;
     const survivors = this.hordeSurvivors();
-    const call = hordeRefereeCall(g.horde, this.net.serverNow(), survivors, this.rules.limit);
+    const call = hordeRefereeCall(g.horde, this.net.serverNow(), survivors, this.rules.limit)
+      ?? (breakCut(g.horde, this.net.serverNow(), this.people()) ? 'ready' : null);
     if (!call) return;
     const round = g.round;
     const wave = g.horde?.wave ?? 0;
@@ -3452,6 +3993,12 @@ export class Game {
         if (!same(next) || !next.horde || next.horde.left > 0) return false;
         best(next, wave);
         next.horde = newWave(wave + 1, survivors.size, this.net.serverNow());
+        return true;
+      };
+    } else if (call === 'ready') {
+      change = (next) => {
+        if (!same(next) || !next.horde || next.horde.at - this.net.serverNow() <= READY_IN * 1000) return false;
+        next.horde.at = Math.round(this.net.serverNow() + READY_IN * 1000);
         return true;
       };
     } else if (call === 'won') {
@@ -3475,6 +4022,54 @@ export class Game {
       .finally(() => { this.hordeRefereeBusy = false; });
   }
 
+  /** Whoever's playing for real: no bots, zombies or spectators */
+  private people(): string[] {
+    return Object.entries(this.players).filter(([id, p]) => !p.bot && !p.npc && !(id === this.playerId ? this.spectating : p.spec)).map(([id]) => id);
+  }
+
+  /** The shop is for the breaks */
+  private shopOpens(): boolean {
+    return this.mode === 'hrd' && this.joined && this.standing && !this.roundOver
+      && !!this.game.horde && hordePhaseOf(this.game.horde, this.net.serverNow()) === 'break';
+  }
+
+  openShop(): void {
+    if (this.mode !== 'hrd' || this.roundOver || this.inventoryOpen) return;
+    if (!this.shopOpens()) {
+      if (this.locked && this.standing) this.hud.toast('The shop opens between waves');
+      return;
+    }
+    if (this.touch) this.touchInventory();
+    else this.openInventory();
+    this.hud.update({ shopOpen: this.inventoryOpen });
+  }
+
+  buy(id: ShopItemId): void {
+    if (this.shop.buy(id)) sfx.playPickup();
+    else sfx.playDenied();
+  }
+
+  /** Ready for the wave to start early, or not after all */
+  toggleReady(): void {
+    const { round } = this.game;
+    const wave = this.game.horde?.wave;
+    const ready = !this.game.horde?.ready?.[this.playerId];
+    this.net.mutateGame((next) => {
+      if (next.round !== round || !next.horde || next.horde.wave !== wave || this.net.serverNow() >= next.horde.at) return false;
+      const all = { ...next.horde.ready };
+      if (ready) all[this.playerId] = true;
+      else delete all[this.playerId];
+      next.horde.ready = all;
+      return true;
+    }).catch((err: unknown) => console.warn('Could not say we are ready', err));
+  }
+
+  /** The wave's boss, while it's up: its name and the share of its health left */
+  private boss(): { name: string; health: number } | null {
+    const p = Object.values(this.players).find((o) => o.npc && o.kind === 'boss' && o.alive);
+    return p ? { name: p.name, health: Math.max(0, Math.min(1, p.hp / zombieHp(this.game.horde?.wave ?? 1))) } : null;
+  }
+
   /** What the HUD shows for the waves */
   private hordeView(now: number): HudState['horde'] {
     if (this.mode !== 'hrd') return null;
@@ -3489,7 +4084,11 @@ export class Game {
       standing: survivors.alive,
       players: survivors.size,
       best: this.game.hordeBest ?? 0,
+      boss: this.boss(),
+      fallen: this.friends().filter((f) => f.down !== null).length,
       out: this.watchingTeam,
+      down: this.revival.view(),
+      shop: this.shop.view(),
     };
   }
 
@@ -3499,7 +4098,7 @@ export class Game {
   private takeDamage(
     dmg: number | undefined, fromId: string, head: boolean, weapon: WeaponKind, source: THREE.Vector3,
   ): void {
-    if (!this.alive || this.roundOver || this.isAlly(fromId)) return;
+    if (!this.standing || this.roundOver || this.isAlly(fromId)) return;
     // Just respawned: nothing gets through until we've had a moment (or shot first).
     if (performance.now() < this.protectedUntil) return;
     // Headshots-only modes: body hits and blasts don't count (the flag club and the knife still do).
@@ -3514,21 +4113,31 @@ export class Game {
       amount -= absorbed;
       if (this.shieldHp <= 0) this.endShield();
     }
+    amount = this.shop.absorb(amount);
     this.hp -= amount;
     this.hud.update({ hp: Math.max(0, this.hp) });
     this.hud.flashDamage();
     this.shake = Math.min(1, this.shake + 0.25 + amount / 80);
     sfx.playHurt(this.hurtFrom(source));
-    if (this.hp <= 0) this.die(fromId, head, weapon);
+    buzz(this.hp > 0 ? BUZZ.hurt : BUZZ.death);
+    if (this.hp <= 0) {
+      const othersUp = this.hordeSurvivors().alive - 1;
+      if (goesDown(this.mode, hordePhaseOf(this.game.horde, this.net.serverNow()), othersUp)) this.fallDown({ killer: fromId, head, weapon });
+      else this.die(fromId, head, weapon);
+    }
     else if (amount > 0) void this.net.sendState({ hp: this.hp });
   }
 
   private die(killerId: string, head: boolean, weapon: WeaponKind): void {
+    // (Bled out: the kill cam would show a moment long gone.)
+    const bled = this.revival.isDown;
+    this.endDown();
     this.endCloak();
     this.setGunPrompt(null);
     this.alive = false;
     this.hp = 0;
     this.deaths++;
+    this.shop.onDeath();
     this.saveSession();
     // Search & Destroy: no respawns, the next round brings everyone back. Horde: the end of the wave does.
     const waiting = this.mode === 'snd' || this.mode === 'hrd';
@@ -3558,7 +4167,7 @@ export class Game {
         ...(this.mode === 'hrd' ? { untilWave: true } : {}),
       },
     });
-    if (!self && weapon !== 'bomb') this.startKillcam(killerId, weapon, head);
+    if (!self && !bled && weapon !== 'bomb') this.startKillcam(killerId, weapon, head);
   }
 
   /** Scatter the picked-up gun and abilities (with their ammo / uses left) on the floor around where we died. */
@@ -3610,6 +4219,7 @@ export class Game {
       this.infected = false;
       if (this.mode === 'inf' && this.team === SURVIVORS && !this.roundOver) this.turn('infected');
     }
+    this.endDown();
     const spawn = at ?? this.pickSpawn();
     this.player.teleport(spawn, Math.atan2(spawn.x, spawn.z));
     this.hp = this.maxHp;
@@ -3650,7 +4260,7 @@ export class Game {
       pose.y = p.y;
       pose.z = p.z;
       pose.stance = data?.stance ?? 'stand';
-      pose.solid = r.alive && !data?.spec && !this.playback;
+      pose.solid = r.alive && !data?.spec && !(data && isDown(data)) && !this.playback;
     }
     list.length = n;
     return list;
@@ -3778,7 +4388,8 @@ export class Game {
       // Headhunter rules: a body shot does nothing.
       if (this.rules.headshotsOnly && !head) continue;
       anyHead ||= head;
-      damageTo.set(id, (damageTo.get(id) ?? 0) + shotDamage(gun, head, hit.distance));
+      const legs = !head && !!this.remotes.get(id)?.hitOnLegs(hit.point.y);
+      damageTo.set(id, (damageTo.get(id) ?? 0) + shotDamage(gun, head, hit.distance, legs));
     }
 
     this.stats.shots++;
@@ -3884,7 +4495,7 @@ export class Game {
    * head or body. The gun drops for a moment. Carrying the flag, the flag is swung instead.
    */
   knife(): void {
-    if (!this.alive || !this.joined || this.roundOver || this.inventoryOpen) return;
+    if (!this.standing || !this.joined || this.roundOver || this.inventoryOpen) return;
     this.endProtection();
     // A zombie has only its claws.
     if (this.zombie) {
@@ -3919,7 +4530,7 @@ export class Game {
 
   /** Q / mouse wheel / the touch swap button: rifle <-> picked-up gun. */
   switchGun(): void {
-    if (!this.alive || this.roundOver || this.weapon.meleeMode) return;
+    if (!this.standing || this.roundOver || this.weapon.meleeMode) return;
     if (this.weapon.switchGun()) {
       this.aimHeld = false;
       sfx.playSwitch();
@@ -4038,7 +4649,7 @@ export class Game {
   // ---------------------------------------------------------------- inventory
 
   private openInventory(): void {
-    if (!this.alive || !this.joined) return;
+    if (!this.standing || !this.joined) return;
     this.inventoryOpen = true;
     this.triggerHeld = false;
     // Free the mouse so the panel's buttons can be clicked.
@@ -4051,7 +4662,7 @@ export class Game {
   closeInventory(resume: boolean): void {
     if (!this.inventoryOpen) return;
     this.inventoryOpen = false;
-    this.hud.update({ inventoryOpen: false, paused: !this.locked && !resume });
+    this.hud.update({ inventoryOpen: false, shopOpen: false, paused: !this.locked && !resume });
     if (resume && !this.locked) this.requestPointerLock();
   }
 
@@ -4174,12 +4785,12 @@ export class Game {
   }
 
   /** A molotov landed: fire for a few seconds. A flashbang: everyone looking at it is blinded. */
-  private setOff(b: { id: string; kind: 'molotov' | 'flash'; owner: string; p: THREE.Vector3 }): void {
+  private setOff(b: { id: string; kind: 'molotov' | 'flash' | 'spit'; owner: string; p: THREE.Vector3 }): void {
     this.grenades.land(b.id);
     const heard = this.soundAt(b.p);
-    if (b.kind === 'molotov') {
-      this.fires.ignite(b.id, b.owner, b.p, this.net.serverNow() + FIRE_DURATION * 1000);
-      sfx.playMolotov(1, heard);
+    if (b.kind === 'molotov' || b.kind === 'spit') {
+      this.fires.ignite(b.id, b.owner, b.p, this.net.serverNow(), b.kind === 'spit' ? 'acid' : 'molotov');
+      sfx.playMolotov(b.kind === 'spit' ? 0.5 : 1, heard);
       return;
     }
     this.grenades.explode(b.id, b.p, 2.5, 0xffffff);
@@ -4194,7 +4805,7 @@ export class Game {
     const near = Math.pow(1 - dist / FLASH_RANGE, 0.6);
     const strength = near * (facing > 0.2 ? 0.55 + 0.45 * facing : 0.25);
     if (strength < 0.1) return;
-    this.hud.update({ flash: { n: (this.hud.get().flash?.n ?? 0) + 1, strength: Math.min(1, 0.45 + strength), seconds: 0.5 + FLASH_MAX * strength } });
+    this.hud.update({ flash: { n: (this.hud.get().flash?.n ?? 0) + 1, strength: Math.min(1, 0.45 + strength), soft: settings.get().softFlash, seconds: 0.5 + FLASH_MAX * strength } });
   }
 
   /** Scan pulse: enemies near us show through walls for a few seconds, and they're warned. */
@@ -4246,7 +4857,7 @@ export class Game {
       this.net.sendEventAs(actor.id, event);
       return true;
     }
-    this.turrets.place(id, this.playerId, x, y, z, yaw, until, new THREE.Color(this.color).getHex());
+    this.turrets.place(id, this.playerId, x, y, z, yaw, until, new THREE.Color(shownColor(this.color)).getHex());
     this.net.sendEvent(event);
     return true;
   }
@@ -4434,7 +5045,7 @@ export class Game {
       const fire = this.fires.burning(this.player.position).find((f) => f.owner !== this.playerId && !this.isAlly(f.owner));
       if (fire) {
         this.fireTick = FIRE_TICK;
-        this.takeDamage(FIRE_DAMAGE, fire.owner, false, 'molotov', fire.center);
+        this.takeDamage(fire.damage, fire.owner, false, fire.kind, fire.center);
       }
     }
     // Ours, and those of the bots we play (not once their owner has turned: a zombie has no use for them).
@@ -4481,7 +5092,7 @@ export class Game {
   /** A barrier's record arrived: put it up, unless its time has already passed (we joined late). */
   private onDeployableAdded(id: string, rec: DeployableRecord): void {
     if (rec.kind !== 'wall' || rec.until <= this.net.serverNow()) return;
-    const color = new THREE.Color(this.players[rec.owner]?.color ?? rec.c ?? '#6fa8ff').getHex();
+    const color = new THREE.Color(shownColor(this.players[rec.owner]?.color ?? rec.c ?? '#6fa8ff')).getHex();
     this.walls.place(id, rec.owner, rec.x, rec.y, rec.z, rec.axis, rec.until, color);
     // Ours (or our bots'): ours to take down when it's gone. Tracked from here, once it stands, not when
     // asked for: before the record is back it isn't standing yet, and the sweep would delete it at once.
@@ -4606,7 +5217,7 @@ export class Game {
     this.mines.update(this.net.serverNow(), (owner) => owner === this.playerId || this.isAlly(owner));
     this.scanFx.update();
     this.updateNewAbilities(dt, now);
-    if (this.joined && this.alive) this.tryPickup();
+    if (this.joined && this.standing) this.tryPickup();
     if (this.joined) this.runSpawner(dt);
 
     const slots = this.inventory.view(now);
@@ -4658,7 +5269,7 @@ export class Game {
     if (kind === 'ability' && !this.inventory.hasRoom) {
       if (this.fullToastFor !== id) {
         this.hud.toast('Slots full — use an ability to make room');
-        this.hint('full-slots', () => (this.touch ? 'Open 🎒 to drop an ability' : `Open the inventory (${keyLabel(keyFor('inventory'))}) to drop one`));
+        this.hint('full-slots', () => (this.touch ? 'Open 🎒 to drop an ability' : `Open the inventory (${inputName('inventory')}) to drop one`));
       }
       this.fullToastFor = id;
       return;
@@ -4687,7 +5298,7 @@ export class Game {
             const def = ABILITIES[pickup.type];
             this.hud.toast(`Picked up ${def.name}`);
             this.hint(`ability:${pickup.type}`, () =>
-              `${def.name}: ${def.description} — ${this.touch ? 'tap the slot' : keyLabel(settings.get().bindings[ABILITY_ACTIONS[i] ?? 'ability1'])}`);
+              `${def.name}: ${def.description} — ${this.touch ? 'tap the slot' : inputName(ABILITY_ACTIONS[i] ?? 'ability1')}`);
             this.bumpMyMatch('pickups');
             sfx.playPickup();
           }
@@ -4738,9 +5349,10 @@ export class Game {
    * already in the second slot it's a swap: ours goes down here with its rounds left, theirs comes up.
    */
   interact(): void {
-    if (!this.joined || !this.alive) return;
-    // S&D: planting or defusing comes before anything lying around.
+    if (!this.joined || !this.standing) return;
+    // S&D: planting or defusing comes before anything lying around. Horde: so does a teammate on the floor.
     if (this.mode === 'snd' && this.sndInteract()) return;
+    if (this.mode === 'hrd' && this.revival.interact()) return;
     // Carrying the flag, E puts it down (to pass it to a teammate, or to get our guns back).
     if (this.carryingFlag()) {
       this.putFlagDown();
@@ -4786,7 +5398,7 @@ export class Game {
     }
     this.aimHeld = false;
     this.hud.toast(had === kind ? `+${def.name} ammo` : swapped ? `Swapped ${GUNS[swapped].name} for ${def.name}` : `Picked up ${def.name}`);
-    if (had !== kind) this.hint('gun-swap', () => (this.touch ? '⇄ switches guns' : `${keyLabel(keyFor('swap'))} / wheel to switch guns`));
+    if (had !== kind) this.hint('gun-swap', () => (this.touch ? '⇄ switches guns' : `${inputName('swap')}${padState.get().using ? '' : ' / wheel'} to switch guns`));
     this.bumpMyMatch('pickups');
     sfx.playSwitch();
   }
@@ -4847,6 +5459,7 @@ export class Game {
   }
 
   private update(dt: number): void {
+    this.pad.update(dt);
     if (!this.alive && this.joined && !this.spectating && this.mode !== 'snd' && this.mode !== 'hrd') {
       this.respawnTimer -= dt;
       const respawnIn = Math.max(0, Math.ceil(this.respawnTimer));
@@ -4866,9 +5479,9 @@ export class Game {
     }
     // Carrying the enemy flag: guns stowed, the flag is the only weapon.
     const melee = this.alive && this.carryingFlag();
-    this.weapon.setMelee(melee, this.team ? TEAM_INFO[otherTeam(this.team)].color : undefined);
+    this.weapon.setMelee(melee, this.team ? shownColor(TEAM_INFO[otherTeam(this.team)].color) : undefined);
     const claws = this.weapon.clawsMode;
-    const aiming = this.aimHeld && this.alive && this.locked && !this.roundOver && !this.inventoryOpen && !melee && !claws;
+    const aiming = this.aimHeld && this.standing && this.locked && !this.roundOver && !this.inventoryOpen && !melee && !claws;
     this.player.aiming = aiming;
     if (aiming) {
       this.hint('ads', () => `Aiming down sights: tighter spread, slower moves${settings.get().aimToggle ? ' — right-click again to stop' : ''}`);
@@ -4895,13 +5508,13 @@ export class Game {
     const sprinting = this.player.sprintHeld && speed > 7;
     this.sprintFor = sprinting && this.alive ? this.sprintFor + dt : 0;
     if (this.sprintFor > 0.6) {
-      this.hint('slide', () => (this.touch ? 'Tap ⤓ while sprinting to slide' : `Press ${keyLabel(keyFor('crouch'))} while sprinting to slide`));
+      this.hint('slide', () => (this.touch ? 'Tap ⤓ while sprinting to slide' : `Press ${inputName('crouch')} while sprinting to slide`));
     }
 
     // Holding the trigger drops the sprint (the gun comes up, then fires: see Weapon.update); the first
     // moments of a slide are for sliding, not shooting.
-    this.player.firing = this.triggerHeld && this.alive && this.locked;
-    const canAttack = this.triggerHeld && this.alive && this.locked && this.joined && !this.roundOver
+    this.player.firing = this.triggerHeld && this.standing && this.locked;
+    const canAttack = this.triggerHeld && this.standing && !this.revival.busy && this.locked && this.joined && !this.roundOver
       && !(this.player.stance === 'slide' && this.player.slideAge < SLIDE_FIRE_DELAY);
     if (canAttack && melee) {
       if (this.weapon.trySwing(MELEE_COOLDOWN)) this.swingFlag();
@@ -4967,7 +5580,7 @@ export class Game {
       }
     }
     // Bodies: ours is solid while we play; everyone else's follows where we draw them.
-    this.player.mover.setSolid(this.alive && this.joined && !this.spectating);
+    this.player.mover.setSolid(this.standing && this.joined && !this.spectating);
     this.remoteBodies.sync(this.physics, this.bodyPoses());
     this.updateAllySight(dt);
     this.effects.update(dt);
@@ -5051,8 +5664,9 @@ export class Game {
     const carried = playback
       ? playback.carriedFlag(playback.mvpId)
       : this.specTarget ? TEAMS.find((t) => this.game.flags[t]?.by === this.specTarget) : undefined;
-    pv.setMelee(target.carryingFlag, carried ? TEAM_INFO[carried].color : undefined);
+    pv.setMelee(target.carryingFlag, carried ? shownColor(TEAM_INFO[carried].color) : undefined);
     pv.setClaws(target.isZombie, ZOMBIE_COLOR);
+    pv.setFinish(target.finish);
     pv.showGun(gun);
     if (target.consumeShotFlash()) pv.flashShot();
     if (target.consumeKnife()) pv.startKnife(0);
@@ -5190,7 +5804,7 @@ export class Game {
     this.recordTimer -= dt;
     if (this.recordTimer > 0) return;
     this.recordTimer = RECORD_INTERVAL;
-    this.recorder.pose(this.playerId, { name: this.name, color: this.color, ...this.poseState(), gun: this.weapon.gun, alive: this.alive }, this.net.serverNow());
+    this.recorder.pose(this.playerId, { name: this.name, color: this.color, ...this.poseState(), gun: this.weapon.gun, alive: this.alive, look: lookKey(this.career.look) }, this.net.serverNow());
   }
 
   /** Measure our ping every few seconds and publish it for everyone's scoreboard. */
@@ -5334,6 +5948,10 @@ export class Game {
         return r?.alive ? { position: r.position, yaw: r.yaw, hand: r.handPosition(new THREE.Vector3()), swing: r.flagSwing } : null;
       });
     }
+    if (this.emotes.isOpen && (!this.standing || this.roundOver || !(this.locked || this.touch))) this.closeEmotes(false);
+    // (The others end it by the same signs: see remotePlayer.ts.)
+    if (this.hud.get().emoting && (!this.standing || this.stats.shots !== this.emotedShots || this.player.horizontalSpeed > EMOTE_MAX_SPEED)) this.hud.update({ emoting: null });
+    this.zones?.update();
     if (!this.joined) return;
     if (this.mode === 'ctf') {
       if (this.alive) this.updateFlags();
@@ -5348,6 +5966,7 @@ export class Game {
     if (this.mode === 'hrd') this.updateHorde();
     this.updateGrowls();
     this.ensureRoundClock();
+    this.updateWarmUp();
     this.checkTimeLimit();
     if (this.roundOver && this.net.serverNow() >= this.endedAt + this.intermissionMs()) this.requestNextRound();
     // Keeps the clocks and the round-over countdown ticking; does nothing when the score hasn't changed. They
@@ -5427,13 +6046,14 @@ export class Game {
       if (!r.alive || this.players[id]?.spec || id === watchedId) continue;
       const p = r.position;
       if (ally(id)) {
-        markers.push({ x: p.x, z: p.z, kind: 'ally', color: team ? teamInfo(team, this.mode).color : '#fff' });
+        markers.push({ x: p.x, z: p.z, kind: 'ally', color: team ? shownColor(teamInfo(team, this.mode).color) : '#fff' });
         continue;
       }
       // Enemies only where a player could know: our scan pulse, or gunfire a moment ago.
       const fired = (this.lastShotAt.get(id) ?? -Infinity) > now - 2000;
       const scanned = scanning && p.distanceTo(this.scanOrigin) < SCAN_RADIUS;
-      const straggler = stragglers && !!this.players[id]?.npc;
+      // (So does a boss, all along.)
+      const straggler = (stragglers && !!this.players[id]?.npc) || r.zombieKind === 'boss';
       if (fired || scanned || id === hunted || straggler) markers.push({ x: p.x, z: p.z, kind: 'enemy', live: fired || id === hunted || straggler });
       if (id === hunted) objectives.push({ id: 'last-survivor', icon: '☠', label: 'Last survivor', color: ZOMBIE_COLOR, pos: p.clone(), live: true });
     }
@@ -5443,7 +6063,7 @@ export class Game {
       for (const team of TEAMS) {
         const at = placementOf(this.game.flags[team]);
         const ours = team === this.team;
-        const color = TEAM_INFO[team].color;
+        const color = shownColor(TEAM_INFO[team].color);
         const carrier = at.at === 'carried' ? at.carrier : null;
         if (carrier === this.playerId) continue; // it's in our hand: nothing to point at
         const pos = at.at === 'base' ? FLAG_BASES[team]
@@ -5456,6 +6076,7 @@ export class Game {
         else if (at.at !== 'base') objectives.push({ id: `flag-${team}`, icon: '⚑', label: at.at === 'ground' ? 'Our flag — return it' : 'Our flag — stop them', color, pos: pos.clone(), live: true });
       }
     }
+    this.zones?.draw(this.team, objectives, markers);
     if (this.mode === 'snd' && this.snd && this.team) {
       const s = this.snd;
       const bomb = bombPlacement(s.bomb);
@@ -5479,6 +6100,11 @@ export class Game {
       }
     }
 
+    // Pings are for our own team, whoever we're watching.
+    if (!this.playback && team === this.team) {
+      this.pinger.draw(objectives, markers);
+      if (this.mode === 'hrd') this.revival.draw(objectives, markers);
+    }
     if (settings.get().minimap) this.minimap.draw({ x: me.x, z: me.z, yaw: pov ? pov.yaw : this.player.yaw, team, markers });
     const host = this.renderer.domElement;
     this.markers.update(this.alive && !this.playback && !watched ? objectives : [], this.camera, this.camera.position, host.clientWidth, host.clientHeight);
@@ -5522,6 +6148,7 @@ export class Game {
           id,
           name: p.name,
           color: p.color,
+          avatar: p.av ?? null,
           kills: p.kills || 0,
           deaths: p.deaths || 0,
           damage: Math.round(s.damage || 0),
@@ -5535,6 +6162,8 @@ export class Game {
           me: id === this.playerId,
           bot: !!p.bot,
           spectating: id === this.playerId ? this.spectating : !!p.spec,
+          down: isDown(p),
+          level: id === this.playerId ? this.career.level : typeof p.lv === 'number' && p.lv > 0 ? Math.floor(p.lv) : null,
         };
       })
       .sort((a, b) => Number(a.spectating) - Number(b.spectating) || b.captures - a.captures || b.kills - a.kills
@@ -5550,6 +6179,7 @@ export class Game {
     this.renderer.setAnimationLoop(null);
     this.player.detachPhysics();
     this.bots.dispose();
+    this.career.dispose();
     this.remoteBodies.clear();
     this.debris.dispose();
     setActivePhysics(null);
@@ -5572,6 +6202,7 @@ export class Game {
     this.stopReplay();
     this.standIns?.dispose();
     this.bombField?.dispose();
+    this.zones?.dispose();
     this.flagField?.dispose();
     this.world.dispose();
     this.post?.dispose();

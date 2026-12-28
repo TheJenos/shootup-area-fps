@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { loadPhysics } from '../../physics';
 import { Arena } from '../sim/arena';
 import { OBS_SIZE } from '../observe';
-import { defendedSite, goalFor, newPatrol } from '../objective';
+import { defendedSite, goalFor, newPatrol, rescueFor } from '../objective';
 import type { BodyView, CtfView } from '../observe';
 import type { BotAction } from '../policy';
 
@@ -282,5 +282,58 @@ describe('not spinning on the spot', () => {
     // Near, or in view, or shooting: a fight, the policy's.
     obs[E + 4] = 15 / 60;
     expect(shouldTravel(obs)).toBe(false);
+  });
+});
+
+describe('getting teammates up (Horde)', () => {
+  const at = (id: string, x: number, others: BodyView[], patrol = newPatrol()) => rescueFor({
+    self: { id, team: 'blue', x, y: 0, z: 0, carrying: false }, others, mode: 'hrd', ctf: null, patrolPoints: [], patrol, now: 0,
+  })?.id ?? null;
+  const down = (id: string, x: number): BodyView => ({ ...body(id, 'blue', x, 0), down: true });
+
+  it('sends the nearest one standing, and only them', () => {
+    expect(at('b1', 0, [body('b2', 'blue', 20, 0), down('d', 5)])).toBe('d');
+    expect(at('b2', 20, [body('b1', 'blue', 0, 0), down('d', 5)])).toBeNull();
+  });
+
+  it('sends them to different teammates', () => {
+    const fallen = [down('left', -5), down('right', 25)];
+    expect(at('b1', 0, [body('b2', 'blue', 20, 0), ...fallen])).toBe('left');
+    expect(at('b2', 20, [body('b1', 'blue', 0, 0), ...fallen])).toBe('right');
+  });
+
+  it("doesn't count on the dead, or on others who are down", () => {
+    expect(at('b1', 0, [body('dead', 'blue', 6, 0, false), down('d', 5), down('e', 40)])).toBe('d');
+    expect(at('b1', 0, [body('z', 'red', 5, 0)])).toBeNull();
+  });
+});
+
+describe('zones (Domination)', () => {
+  const zones = (a: 'red' | 'blue' | null, b: 'red' | 'blue' | null, c: 'red' | 'blue' | null, by: Partial<Record<'a' | 'b' | 'c', 'red' | 'blue'>> = {}) => [
+    { id: 'a', x: 0, y: 0, z: 30, owner: a, by: by.a ?? null }, { id: 'b', x: 0, y: 0, z: 0, owner: b, by: by.b ?? null }, { id: 'c', x: 0, y: 0, z: -30, owner: c, by: by.c ?? null },
+  ];
+  const go = (self: { id: string; z: number }, mates: BodyView[], dom: ReturnType<typeof zones>) => goalFor({
+    self: { id: self.id, team: 'red', x: 0, y: 0, z: self.z, carrying: false }, others: mates, mode: 'dom', ctf: null, dom, patrolPoints: [], patrol: newPatrol(), now: 0,
+  });
+  const nearest = (p: { x: number; z: number }) => ['a', 'b', 'c'].find((_, i) => Math.hypot(p.x, p.z - [30, 0, -30][i]!) < 4);
+
+  it('go to the nearest that is not theirs, two to each', () => {
+    expect(nearest(go({ id: 'r1', z: 35 }, [], zones(null, null, null)))).toBe('a');
+    const mates = [body('r2', 'red', 0, 31), body('r3', 'red', 0, 32)];
+    expect(nearest(go({ id: 'r1', z: 35 }, mates, zones(null, null, null)))).toBe('b');
+    expect(nearest(go({ id: 'r1', z: 31 }, [], zones('red', null, null)))).toBe('b');
+  });
+
+  it('go back to one being taken off them', () => {
+    expect(nearest(go({ id: 'r1', z: 20 }, [], zones('red', 'blue', 'blue', { a: 'blue' })))).toBe('a');
+  });
+
+  it('leave one on guard when ahead, and spread out with all three', () => {
+    const near = [body('r2', 'red', 0, 12)];
+    expect(nearest(go({ id: 'r1', z: 28 }, near, zones('red', 'red', 'blue')))).toBe('a');
+    expect(nearest(go({ id: 'r2', z: 12 }, [body('r1', 'red', 0, 28)], zones('red', 'red', 'blue')))).toBe('c');
+    const all = zones('red', 'red', 'red');
+    const three = ['r1', 'r2', 'r3'].map((id) => nearest(go({ id, z: 0 }, ['r1', 'r2', 'r3'].filter((o) => o !== id).map((o) => body(o, 'red', 0, 0)), all)));
+    expect(new Set(three).size).toBe(3);
   });
 });

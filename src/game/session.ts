@@ -1,3 +1,4 @@
+import type { ShopSave } from './hordeShop';
 import type { PlayerStats, Team } from '../types';
 
 /*
@@ -18,6 +19,8 @@ export interface SessionRecord {
   kills: number;
   deaths: number;
   stats: PlayerStats;
+  /** Horde: points and what they bought */
+  shop?: ShopSave;
 }
 
 function read(): SessionRecord | null {

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { viewFx } from './gfx/surfaceFx';
 import { heldScale } from './gunHold';
+import { FINISHES, type FinishId } from './looks';
 import type { GunKind } from '../types';
 
 export * from './gunStats';
@@ -63,7 +64,7 @@ const GUN_LAYOUT: Record<GunKind, Layout> = {
 const meshes = new Map<GunKind, THREE.Object3D>();
 let pendingGuns: Promise<void> | null = null;
 /** Groups built before the file arrived, filled in when it does */
-const waiting: { kind: GunKind; group: THREE.Group; firstPerson: boolean }[] = [];
+const waiting: { kind: GunKind; group: THREE.Group; firstPerson: boolean; finish: FinishId }[] = [];
 /**
  * The first-person gun's own copies of the materials. It's drawn in its own scene with its own lights,
  * and a material drawn under two different sets of lights has three.js look its shader up again at every
@@ -75,6 +76,32 @@ const fpMaterial = (m: THREE.Material): THREE.Material => {
   if (!copy) fpMaterials.set(m, (copy = viewFx.add((m as THREE.MeshStandardMaterial).clone(), { rim: 0.3 })));
   return copy;
 };
+
+/** How much of a finish's colour each material takes; the black parts and glass stay as they are */
+const FINISHED: Record<string, number> = { Wood: 1, DarkWood: 0.7, Green: 1, Grey: 0.8, Metal: 0.45 };
+/** A shiny finish covers the metal too */
+const PLATED: Record<string, number> = { ...FINISHED, Metal: 1, DarkMetal: 0.75 };
+/** The materials of each finish, shared by every gun that has it */
+const finished = new Map<string, THREE.Material>();
+
+function finishMaterial(m: THREE.Material, id: FinishId): THREE.Material {
+  const finish = FINISHES.find((f) => f.id === id);
+  const share = (finish?.metal ? PLATED : FINISHED)[m.name];
+  if (!finish || finish.color === null || !share) return m;
+  const key = `${m.uuid}:${id}`;
+  let copy = finished.get(key) as THREE.MeshStandardMaterial | undefined;
+  if (!copy) {
+    copy = (m as THREE.MeshStandardMaterial).clone();
+    copy.color.setHex(finish.color).multiplyScalar(share);
+    if (finish.metal) {
+      // (No surroundings to reflect, so mostly a warm sheen: fully metallic would come out black.)
+      copy.metalness = 0.35;
+      copy.roughness = 0.32;
+    }
+    finished.set(key, copy);
+  }
+  return copy;
+}
 
 /** Loads the gun models once; later calls share the same promise. */
 export function loadGunModels(): Promise<void> {
@@ -89,7 +116,7 @@ export function loadGunModels(): Promise<void> {
         mesh.position.set(0, 0, 0);
         meshes.set(kind, mesh);
       }
-      for (const { kind, group, firstPerson } of waiting.splice(0)) group.add(gunMesh(kind, firstPerson));
+      for (const { kind, group, firstPerson, finish } of waiting.splice(0)) group.add(gunMesh(kind, firstPerson, finish));
     })
     .catch((err: unknown) => {
       pendingGuns = null; // allow a retry on the next join
@@ -99,12 +126,13 @@ export function loadGunModels(): Promise<void> {
 }
 
 /** A copy of a gun's mesh (geometry and materials are shared, with the world's or with the other first-person copies). */
-function gunMesh(kind: GunKind, firstPerson: boolean): THREE.Object3D {
+function gunMesh(kind: GunKind, firstPerson: boolean, finish: FinishId): THREE.Object3D {
   const mesh = meshes.get(kind)!.clone();
-  if (firstPerson) {
+  if (firstPerson || finish !== 'stock') {
+    const own = (m: THREE.Material) => (firstPerson ? fpMaterial(finishMaterial(m, finish)) : finishMaterial(m, finish));
     mesh.traverse((o) => {
       const m = o as THREE.Mesh;
-      if (m.isMesh) m.material = Array.isArray(m.material) ? m.material.map(fpMaterial) : fpMaterial(m.material);
+      if (m.isMesh) m.material = Array.isArray(m.material) ? m.material.map(own) : own(m.material);
     });
   }
   return mesh;
@@ -114,11 +142,11 @@ function gunMesh(kind: GunKind, firstPerson: boolean): THREE.Object3D {
  * The gun in first person (and on pickups): -Z forward, laid out per GUN_LAYOUT.
  * @param firstPerson for the first-person view's own scene (false: in the world, like a pickup)
  */
-export function buildGunModel(kind: GunKind, firstPerson = true): GunModel {
+export function buildGunModel(kind: GunKind, firstPerson = true, finish: FinishId = 'stock'): GunModel {
   const layout = GUN_LAYOUT[kind];
   const group = new THREE.Group();
-  if (meshes.has(kind)) group.add(gunMesh(kind, firstPerson));
-  else waiting.push({ kind, group, firstPerson });
+  if (meshes.has(kind)) group.add(gunMesh(kind, firstPerson, finish));
+  else waiting.push({ kind, group, firstPerson, finish });
   return {
     group,
     muzzle: new THREE.Vector3(...layout.muzzle),
@@ -133,10 +161,10 @@ export function buildGunModel(kind: GunKind, firstPerson = true): GunModel {
 }
 
 /** The gun for another player's hands: in the model's own space (see gunHold.ts), at the size they hold it. */
-export function buildRemoteGun(kind: GunKind): THREE.Group {
+export function buildRemoteGun(kind: GunKind, finish: FinishId = 'stock'): THREE.Group {
   const group = new THREE.Group();
   group.scale.setScalar(heldScale(kind));
-  if (meshes.has(kind)) group.add(gunMesh(kind, false));
-  else waiting.push({ kind, group, firstPerson: false });
+  if (meshes.has(kind)) group.add(gunMesh(kind, false, finish));
+  else waiting.push({ kind, group, firstPerson: false, finish });
   return group;
 }

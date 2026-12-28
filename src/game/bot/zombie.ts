@@ -26,9 +26,14 @@ export const CHARGE_TURN = 9;
 const STICKY = 0.75;
 /** Seconds between swipes, as a multiple of the claws' cooldown: easier zombies are slower to strike */
 export const CLAW_PACE: Record<BotSkill, number> = { easy: 1.7, normal: 1.25, hard: 1, expert: 0.9 };
-/** Horde's zombies: walkers shamble at this share of walking speed (no sprinting); runners sprint, a little slower than a sprinting player */
-export const WALKER_SPEED = 0.75;
-export const RUNNER_SPEED = 0.9;
+/** An angry boss's speed (sprinting), against the mode's (the rest of Horde's are in zombies.ts' ZOMBIE_KINDS) */
+export const ENRAGED_SPEED = 0.85;
+/** A spitter with its prey in sight this close (m) spits at them, about this often (s) */
+export const SPIT_RANGE = 20;
+export const SPIT_EVERY = 4;
+
+/** A spitter's feet, its prey in plain sight `away` m off: closer, hold, or back off (never as fast as they come) */
+export const spitterStep = (away: number): number => (away > 14 ? 1 : away < 8 ? -0.7 : 0);
 
 export interface Prey extends Point {
   id: string;

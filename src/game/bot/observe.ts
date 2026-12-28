@@ -70,6 +70,10 @@ export interface BodyView {
   team: Team | null;
   /** Carrying a flag */
   carrying: boolean;
+  /** Bigger than a person (Horde's brutes and bosses) */
+  size?: number;
+  /** Horde: on the floor, needing a teammate to get them up (`alive` too) */
+  down?: boolean;
   /** A person, not a bot (the objective layer plans around where people go, it can't send them anywhere) */
   human?: boolean;
 }

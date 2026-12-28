@@ -1,3 +1,4 @@
+import { LEG_DAMAGE } from './hitModel';
 import type { GunKind } from '../types';
 
 /*
@@ -80,12 +81,12 @@ export const isPickupGun = (type: string): type is PickupGun => (PICKUP_GUNS as 
 /** Most damage one shot can deal, used to reject impossible numbers from other clients. */
 export const maxShotDamage = (kind: GunKind) => GUNS[kind].headDamage * GUNS[kind].pellets;
 
-/** Damage of one pellet / bullet at `distance`. */
-export function shotDamage(kind: GunKind, head: boolean, distance: number): number {
+/** Damage of one pellet / bullet at `distance`. `legs`: it hit below the hips (hitModel.ts) */
+export function shotDamage(kind: GunKind, head: boolean, distance: number, legs = false): number {
   const def = GUNS[kind];
-  const base = head ? def.headDamage : def.bodyDamage;
+  const base = head ? def.headDamage : def.bodyDamage * (legs ? LEG_DAMAGE : 1);
   const f = def.falloff;
-  if (!f || distance <= f.start) return base;
+  if (!f || distance <= f.start) return Math.round(base);
   const t = Math.min(1, (distance - f.start) / (f.end - f.start));
   return Math.round(base * (1 - t * (1 - f.min)));
 }

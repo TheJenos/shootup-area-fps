@@ -7,10 +7,11 @@ import {
   zombieMode,
 } from '../modes';
 import { SURVIVORS, ZOMBIES, deathInfects, isAlpha, phaseOf as infPhaseOf } from '../infection';
-import { CLAW_COOLDOWN, CLAW_DAMAGE, CLAW_RANGE, ZOMBIE_COLOR, ZOMBIE_SPEED, zombieHealth } from '../zombies';
-import { CLAW_COOLDOWN as HORDE_CLAW_COOLDOWN, MAX_ALIVE, maxAlive, pickSpawn, spawnInterval, zombieFor, zombieName, type HordeZombie } from '../horde';
+import { CLAW_COOLDOWN, CLAW_DAMAGE, CLAW_RANGE, ZOMBIE_COLOR, ZOMBIE_SPEED, zombieHealth, ZOMBIE_KINDS } from '../zombies';
+import { BLEED_OUT, BOT_REVIVE_RANGE, REVIVE_CLEAR, REVIVE_HEALTH, REVIVE_TIME, bledOut, goesDown, inReach, isDown, isUp } from '../downed';
+import { CLAW_COOLDOWN as HORDE_CLAW_COOLDOWN, phaseOf as hordePhaseOf, MAX_ALIVE, isBossWave, maxAlive, pickSpawn, spawnInterval, zombieFor, zombieName, type HordeZombie } from '../horde';
 import {
-  CHARGE_RANGE, CHARGE_TURN, CLAW_PACE, RUNNER_SPEED, WALKER_SPEED, ZOMBIE_DECISION, anchorFor, pickPrey, turnToward, zombieAction,
+  CHARGE_RANGE, CHARGE_TURN, CLAW_PACE, ENRAGED_SPEED, SPIT_EVERY, SPIT_RANGE, spitterStep, ZOMBIE_DECISION, anchorFor, pickPrey, turnToward, zombieAction,
 } from './zombie';
 import { MAX_TURN } from './policy';
 import { placementOf } from '../flags';
@@ -20,14 +21,15 @@ import { BotBrain, SKILLS, type BotSkill } from './brain';
 import { MAX_BOTS, botName, rosterEntries, type BotRoster, type BotSlot } from './roster';
 import { MEMORY_TIME, OBS_SIZE, observe, type BodyView, type CtfView, type FlagState, type Walk } from './observe';
 import { MapSenses } from './senses';
-import { goalFor, newPatrol, type Patrol, type Point, type SndGoalView } from './objective';
+import { goalFor, newPatrol, rescueFor, type GoalInput, type Patrol, type Point, type DomGoalView, type SndGoalView } from './objective';
 import {
   BOMB_PICKUP_RADIUS, DEFUSE_RADIUS, DEFUSE_TIME, PLANT_TIME, bombPlacement, canJoin, decide, phaseOf, siteAt,
 } from '../snd';
 import { Gear, kitGunFor, type PickupRules } from './gear';
-import { callOut, hear } from './team';
+import { CALLOUT_DELAY, callOut, hear } from './team';
+import { validPing } from '../pings';
 import {
-  CLOAK_DURATION, DASH_SPEED, FIRE_DAMAGE, FIRE_TICK, FLASH_MAX, FLASH_RANGE, LIFESTEAL_DURATION, LIFESTEAL_FRACTION, MEDKIT_HEAL,
+  CLOAK_DURATION, DASH_SPEED, FIRE_TICK, FLASH_MAX, FLASH_RANGE, LIFESTEAL_DURATION, LIFESTEAL_FRACTION, MEDKIT_HEAL,
   SCAN_RADIUS, SHIELD_AMOUNT, SHIELD_DURATION, SPEED_DURATION, SPEED_MULTIPLIER,
 } from '../abilities';
 import { CHEST_Y, aimAngles, hitPlayer, lookDir, scatter, spreadOf, type Target } from './hitscan';
@@ -39,8 +41,7 @@ import type { MapData } from '../mapgen';
 import { loadoutGuns, rouletteGun, type ModeRules } from '../rules';
 import type { NavBlock } from './nav';
 import type {
-  AbilityType, GameEvent, GameState, GunKind, PickupType, PlayerState, SiteId, SndRecord, Stance, Team, Vec3Tuple, WeaponKind,
-} from '../../types';
+  AbilityType, GameEvent, GameState, GunKind, PickupType, PlayerState, SiteId, SndRecord, Stance, Team, Vec3Tuple, WeaponKind, ZombieKind } from '../../types';
 
 /*
  * Bots in a real room. The room owner's client plays them: each bot is a body in the owner's
@@ -104,6 +105,9 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const arr = (x: number, y: number, z: number): Vec3Tuple => [r2(x), r2(y), r2(z)];
 
 /** What the bots need from the game */
+/** What a bot can throw (a spitter spits) */
+export type BotThrow = 'grenade' | 'smoke' | 'molotov' | 'flash' | 'spit';
+
 export interface BotHostApi {
   readonly selfId: string;
   readonly net: RoomConnection;
@@ -131,6 +135,8 @@ export interface BotHostApi {
   finishRound(g: GameState, winner: string, name: string, reason: 'score'): void;
   /** S&D: the defenders' sites this round */
   sites(): Record<SiteId, Point> | null;
+  /** Domination: the zones, with where they are */
+  zones(): DomGoalView | null;
   /** S&D: mark this round won by `winner` (inside a game transaction) */
   endSndRound(g: GameState, winner: Team, why: NonNullable<SndRecord['over']>['why']): void;
   /** S&D: who's on each team and how many are alive */
@@ -143,15 +149,15 @@ export interface BotHostApi {
   /** Put a turret, barrier or mine down for a bot (false: no room there) */
   place(kind: 'turret' | 'wall' | 'mine', actor: BotActor): boolean;
   /** Throw a grenade, smoke, molotov or flashbang from `eye` along `dir` for a bot (blasts are timed and sent for it) */
-  throwFor(botId: string, kind: 'grenade' | 'smoke' | 'molotov' | 'flash', eye: THREE.Vector3, dir: readonly [number, number, number]): void;
+  throwFor(botId: string, kind: BotThrow, eye: THREE.Vector3, dir: readonly [number, number, number]): void;
   /** Where a throw from `eye` along `dir` lands, and when (s) */
-  landing(kind: 'grenade' | 'smoke' | 'molotov' | 'flash', eye: THREE.Vector3, dir: readonly [number, number, number]): { end: THREE.Vector3; duration: number };
+  landing(kind: BotThrow, eye: THREE.Vector3, dir: readonly [number, number, number]): { end: THREE.Vector3; duration: number };
   /** Where an arc thrown from `o` with velocity `v` (as sent in an event) lands, and when (s) */
-  arcOf(kind: 'grenade' | 'smoke' | 'molotov' | 'flash', o: Vec3Tuple, v: Vec3Tuple): { end: THREE.Vector3; duration: number };
+  arcOf(kind: BotThrow, o: Vec3Tuple, v: Vec3Tuple): { end: THREE.Vector3; duration: number };
   /** The room's bot list (the owner plays exactly these) */
   botRoster(): BotRoster;
   /** Fires burning where (x, y, z) stands: whose they are and where they burn */
-  firesAt(x: number, y: number, z: number): { owner: string; center: THREE.Vector3 }[];
+  firesAt(x: number, y: number, z: number): { owner: string; center: THREE.Vector3; damage: number; kind: 'molotov' | 'acid' }[];
   /** Tell the player something about their bots (a toast) */
   notify(text: string): void;
   /** Deployed barriers standing now, with their boxes (no path goes through one) */
@@ -206,6 +212,11 @@ interface HostedBot {
   flagBusy: boolean;
   /** S&D: seconds spent planting or defusing so far (0: not at it) */
   channel: number;
+  /** Horde: on the floor: when it bleeds out (server ms), and what put it there */
+  down: { until: number; killer: string; head: boolean; weapon: WeaponKind } | null;
+  /** Horde: the teammate on the floor it's going to get up, and whether it's at it */
+  rescue: string | null;
+  reviving: string | null;
   /** Where it's patrolling (FFA / TDM objective) */
   readonly patrol: Patrol;
   /** Picked-up gun, abilities and their buffs */
@@ -230,6 +241,8 @@ interface HostedBot {
   heading: number | null;
   /** One of Horde's zombies (not on the room's bot list: the game brings it on and takes it off) */
   npc: HordeZombie | null;
+  /** A spitter: seconds until it can spit again */
+  spitIn: number;
   /** When it last died (bot host clock) */
   diedAt: number;
   /** The stats as last sent, and when */
@@ -278,6 +291,8 @@ export class BotHost {
   /** Horde: the wave record as last seen, how many of its zombies we know are left, and when the next comes on (s) */
   private hordeSeen = { wave: 0, left: 0 };
   private hordeLeft = 0;
+  /** The wave whose boss we've seen die (its record may not say so yet) */
+  private bossDone = 0;
   private spawnIn = 0;
 
   constructor(private readonly api: BotHostApi) {}
@@ -432,7 +447,7 @@ export class BotHost {
       roulette: rouletteGun(), kitMags: {}, kitSince: -Infinity, reloadLeft: 0, cooldown: 0, burst: 0,
       meleeCooldown: 0, deaths: 0, captures: 0, decideIn: Math.random() * DECISION_DT, lastPose: null, fullAt: 0, jumpUntil: 0, flagBusy: false, channel: 0, patrol: newPatrol(), gear: new Gear(), detour: null, goal: null, walk: null, goalDist: 0, spawnedAt: 0,
       stats: { damage: 0, shots: 0, hits: 0, headshots: 0, streak: 0, best: 0 }, seenKills: 0, statsKey: '', statsAt: 0,
-      infected: false, prey: null, heading: null, npc: null, diedAt: 0,
+      infected: false, prey: null, heading: null, npc: null, spitIn: 0, down: null, rescue: null, reviving: null, diedAt: 0,
     };
   }
 
@@ -472,6 +487,7 @@ export class BotHost {
     this.anchors.clear();
     this.hordeSeen = { wave: 0, left: 0 };
     this.hordeLeft = 0;
+    this.bossDone = 0;
     for (const bot of this.bots.values()) {
       // Infection and Horde: every round starts with everyone a survivor.
       const side = zombies ? { team: SURVIVORS, color: teamInfo(SURVIVORS, base).color } : {};
@@ -562,6 +578,13 @@ export class BotHost {
         if (bot.respawnIn <= 0 && !roundOver) this.respawn(bot);
         continue;
       }
+      if (bot.down) {
+        // On the floor: nothing to do but wait for someone (see downed.ts).
+        const { until, killer, head, weapon } = bot.down;
+        bot.mover.step(dt, bot.yaw, null);
+        if (!roundOver && bledOut(until, api.net.serverNow(), this.helped(bot.id))) this.die(bot, killer, head, weapon);
+        continue;
+      }
       // Infection: picked to start the outbreak, it turns where it stands.
       if (outbreak && !roundOver && bot.team === SURVIVORS && isAlpha(api.game().inf, bot.id)) this.turn(bot, true);
       if (this.isZombie(bot)) {
@@ -573,7 +596,7 @@ export class BotHost {
       if (bot.decideIn <= 0) {
         bot.decideIn += DECISION_DT;
         // Held at spawn (S&D's freeze): no getting unstuck from standing still.
-        bot.brain.decide(this.observe(bot), rules.base === 'ctf' || rules.base === 'snd', frozen ? undefined : bot.mover.position, bot.walk);
+        bot.brain.decide(this.observe(bot), rules.base === 'ctf' || rules.base === 'snd' || rules.base === 'dom' || !!bot.rescue, frozen ? undefined : bot.mover.position, bot.walk);
         decided = true;
         this.ledgeAhead(bot);
       }
@@ -611,11 +634,12 @@ export class BotHost {
       // The trigger: the policy wants to shoot and the crosshair is on someone (a carrier swings the flag).
       const aim = bot.brain.aim;
       const shoot = bot.brain.action.fire && (this.carrying(bot) || (aim.engaged && aim.onTarget));
-      if (!shoot || roundOver || blind) bot.burst = 0;
+      if (!shoot || roundOver || blind || bot.reviving) bot.burst = 0;
       else if (this.carrying(bot)) this.swing(bot);
       else if (!this.stab(bot)) this.fire(bot);
       if (rules.base === 'ctf' && !roundOver) this.updateFlags(bot);
       if (snd && !roundOver) this.updateBomb(bot, snd, dt);
+      if (rules.base === 'hrd') this.updateRevive(bot, dt, roundOver);
     }
 
     // All the bots' poses go out together, SEND_RATE times a second, as one write: only what changed
@@ -726,6 +750,8 @@ export class BotHost {
       const maxHp = this.maxHpOf(id, team);
       out.push({
         id, ...body, hp: roughHp(hp, maxHp), maxHp, team, carrying: carriers.has(id), human: !mine && !p.bot,
+        ...(mine?.npc ? { size: ZOMBIE_KINDS[mine.npc.kind].size } : {}),
+        ...((mine ? mine.down : isDown(p)) ? { down: true } : {}),
       });
     }
     return out;
@@ -793,13 +819,16 @@ export class BotHost {
     const snd = this.sndView(bot);
     // A zombie's goal is its prey (see hunt), and it fetches nothing on the way.
     const prey = this.isZombie(bot) && bot.prey ? others.find((o) => o.id === bot.prey) ?? null : null;
-    const objective = !map ? null : this.isZombie(bot) ? prey : goalFor({
+    const input: GoalInput | null = !map || this.isZombie(bot) ? null : {
       self: { id: bot.id, team: bot.team, x: p.x, y: p.y, z: p.z, carrying: carrying || !!snd?.carrying },
-      others, mode: rules.base, ctf, snd, patrolPoints: this.patrolPoints(map), patrol: bot.patrol, now: this.clock,
+      others, mode: rules.base, ctf, snd, dom: this.api.zones(), patrolPoints: this.patrolPoints(map), patrol: bot.patrol, now: this.clock,
       hp: bot.hp / this.maxHp(bot), known, aggression: bot.brain.personality.aggression,
-    });
+    };
+    const rescue = input && rescueFor(input);
+    bot.rescue = rescue?.id ?? null;
+    const objective = rescue ?? (input ? goalFor(input) : prey);
     // Something worth picking up close by: fetch it first.
-    const goal = objective ? (this.isZombie(bot) ? objective : this.detourFor(bot, ctf) ?? objective) : null;
+    const goal = objective ? (this.isZombie(bot) || rescue ? objective : this.detourFor(bot, ctf) ?? objective) : null;
     bot.goal = goal;
     bot.goalDist = goal ? Math.hypot(goal.x - p.x, goal.z - p.z) : 0;
     const obs = observe({
@@ -810,7 +839,7 @@ export class BotHost {
       },
       others, mode: rules.base, ctf, now: this.clock, memory: bot.brain.memory, senses: this.senses!,
       // The observation has no S&D or Infection slot: their fights are shown as TDM, here and in training alike (sim/arena.ts).
-      goal, asMode: rules.base === 'snd' || zombieMode(rules.base) || (goal && rules.base === 'ctf') ? 'tdm' : undefined,
+      goal, asMode: rules.base === 'snd' || rules.base === 'dom' || zombieMode(rules.base) || (goal && rules.base === 'ctf') ? 'tdm' : undefined,
       sight: (b, eyeY) => this.canSee(bot, b, eyeY),
       info: this.obsInfo,
     }, this.obs);
@@ -857,7 +886,7 @@ export class BotHost {
     const look = lookDir(bot.yaw, bot.pitch);
     const targets: Target[] = this.others(bot)
       .filter((b) => b.alive && this.isEnemyOf(bot, b.id))
-      .map((b) => ({ id: b.id, x: b.x, y: b.y, z: b.z, stance: b.stance }));
+      .map((b) => ({ id: b.id, x: b.x, y: b.y, z: b.z, stance: b.stance, size: b.size }));
     const { headshotsOnly, headSize } = api.rules();
     const ends: Vec3Tuple[] = [];
     const damageTo = new Map<string, number>();
@@ -866,18 +895,18 @@ export class BotHost {
       const d = scatter(look, spread);
       const ray = { ox: eye.x, oy: eye.y, oz: eye.z, dx: d[0], dy: d[1], dz: d[2] };
       let dist = api.wallDistance(eye.x, eye.y, eye.z, d[0], d[1], d[2], def.range);
-      let hit: { id: string; head: boolean } | null = null;
+      let hit: { id: string; head: boolean; legs: boolean } | null = null;
       for (const t of targets) {
         const h = hitPlayer(ray, t, dist, headSize);
         if (h) {
           dist = h.dist;
-          hit = { id: t.id, head: h.head };
+          hit = { id: t.id, head: h.head, legs: h.legs };
         }
       }
       ends.push(arr(eye.x + d[0] * dist, eye.y + d[1] * dist, eye.z + d[2] * dist));
       if (!hit || (headshotsOnly && !hit.head)) continue;
       anyHead ||= hit.head;
-      damageTo.set(hit.id, (damageTo.get(hit.id) ?? 0) + shotDamage(bot.gun, hit.head, dist));
+      damageTo.set(hit.id, (damageTo.get(hit.id) ?? 0) + shotDamage(bot.gun, hit.head, dist, hit.legs));
     }
     bot.stats.shots++;
     if (damageTo.size) {
@@ -963,6 +992,21 @@ export class BotHost {
       this.flashes.push({ at: this.clock + arc.duration, p: arc.end });
       return;
     }
+    if (evt.type === 'revive') {
+      const bot = this.bots.get(evt.who);
+      if (bot && !this.isEnemyOf(bot, evt.from)) this.getUp(bot, REVIVE_HEALTH);
+      return;
+    }
+    if (evt.type === 'ping') {
+      // A teammate pointed an enemy out: they know about them, as from a callout.
+      if (evt.k !== 'enemy' || !evt.who || !validPing(evt)) return;
+      const team = this.api.players()[evt.from]?.team;
+      for (const bot of this.bots.values()) {
+        if (!bot.alive || !bot.team || bot.team !== team || !this.isEnemyOf(bot, evt.who)) continue;
+        bot.brain.memory.learn(evt.who, evt.p[0], evt.p[1] - 1, evt.p[2], 'stand', this.clock - CALLOUT_DELAY);
+      }
+      return;
+    }
     if (evt.type === 'shot') {
       const weapon: WeaponKind = evt.tur ? 'turret' : evt.w && evt.w in GUNS ? evt.w : 'rifle';
       // Gunfire nearby gives the shooter away (roughly).
@@ -992,7 +1036,7 @@ export class BotHost {
 
   private hurt(bot: HostedBot, dmg: number | undefined, fromId: string, head: boolean, weapon: WeaponKind, source: Vec3Tuple | undefined): void {
     const { api } = this;
-    if (!bot.alive || api.roundOver()) return;
+    if (!bot.alive || bot.down || api.roundOver()) return;
     // Teammates can't hurt each other (and a bot can't shoot itself).
     if (fromId === bot.id || (bot.team && !this.isEnemyOf(bot, fromId))) return;
     if (api.rules().headshotsOnly && !head && weapon !== 'flag' && weapon !== 'knife' && weapon !== 'claw') return;
@@ -1007,10 +1051,13 @@ export class BotHost {
       if (gear.shieldHp <= 0) this.endShield(bot);
       if (!amount) return;
     }
-    bot.hp -= amount;
+    // (The big ones take their health many times over: see HordeZombie.)
+    bot.hp -= amount / (bot.npc?.toughness ?? 1);
     bot.brain.memory.hurt(this.clock, source ? { x: source[0], z: source[2] } : null, fromId);
-    if (bot.hp <= 0) this.die(bot, fromId, head, weapon);
-    else void api.net.sendStateAs(bot.id, { hp: bot.hp });
+    if (bot.hp <= 0 && !bot.npc && goesDown(api.rules().base, hordePhaseOf(api.game().horde, api.net.serverNow()), this.survivorsInPlay().filter((s) => s.id !== bot.id).length)) {
+      this.fall(bot, fromId, head, weapon);
+    } else if (bot.hp <= 0) this.die(bot, fromId, head, weapon);
+    else void api.net.sendStateAs(bot.id, { hp: r2(bot.hp) });
   }
 
   private die(bot: HostedBot, killerId: string, head: boolean, weapon: WeaponKind): void {
@@ -1018,6 +1065,8 @@ export class BotHost {
     void this.dropFlag(bot);
     void this.dropBomb(bot);
     bot.alive = false;
+    this.getUp(bot, null);
+    this.stopReviving(bot);
     bot.channel = 0;
     bot.mover.setSolid(false);
     bot.hp = 0;
@@ -1026,7 +1075,7 @@ export class BotHost {
     // and its zombies are brought on again by the spawner (updateHorde).
     bot.respawnIn = api.rules().base === 'snd' || api.rules().base === 'hrd' ? Infinity : api.rules().respawn;
     bot.diedAt = this.clock;
-    if (bot.npc) this.countKill();
+    if (bot.npc) this.countKill(bot.npc.kind);
     // Infection: a survivor that dies once the zombies are out comes back as one (see respawn).
     const g = api.game();
     bot.infected = api.rules().base === 'inf' && bot.team === SURVIVORS && deathInfects(g.inf, g.startedAt, api.net.serverNow());
@@ -1064,6 +1113,7 @@ export class BotHost {
     bot.mover.teleport(at ? at.clone() : pick.clone().add(new THREE.Vector3(Math.random() - 0.5, 0, Math.random() - 0.5)));
     bot.yaw = Math.atan2(pick.x, pick.z);
     bot.pitch = 0;
+    this.getUp(bot, null);
     bot.hp = this.maxHp(bot);
     bot.alive = true;
     bot.mover.setSolid(true);
@@ -1191,7 +1241,7 @@ export class BotHost {
       gear.fireTick = FIRE_TICK;
       const p = bot.mover.position;
       const fire = this.api.firesAt(p.x, p.y, p.z).find((f) => f.owner !== bot.id && this.isEnemyOf(bot, f.owner));
-      if (fire) this.hurt(bot, FIRE_DAMAGE, fire.owner, false, 'molotov', arr(fire.center.x, fire.center.y, fire.center.z));
+      if (fire) this.hurt(bot, fire.damage, fire.owner, false, fire.kind, arr(fire.center.x, fire.center.y, fire.center.z));
       if (!bot.alive) return;
     }
     this.tryPickup(bot);
@@ -1355,7 +1405,7 @@ export class BotHost {
   }
 
   /** Throw `kind` so it lands at `target`: try a few arcs and keep the closest (false if none gets near). */
-  private throwAt(bot: HostedBot, kind: 'grenade' | 'smoke' | 'molotov' | 'flash', target: { x: number; y: number; z: number }): boolean {
+  private throwAt(bot: HostedBot, kind: BotThrow, target: { x: number; y: number; z: number }): boolean {
     const eye = this.eye(bot);
     const yaw = Math.atan2(-(target.x - eye.x), -(target.z - eye.z));
     let best: [number, number, number] | null = null;
@@ -1436,7 +1486,7 @@ export class BotHost {
 
   /** Movement speed against the mode's: Infection's zombies are quick, Horde's walkers slow and its runners flat out */
   private speedOf(bot: HostedBot): number {
-    if (bot.npc) return bot.npc.runner ? RUNNER_SPEED : WALKER_SPEED;
+    if (bot.npc) return this.enraged(bot) ? ENRAGED_SPEED : ZOMBIE_KINDS[bot.npc.kind].speed;
     return this.isZombie(bot) ? ZOMBIE_SPEED : 1;
   }
 
@@ -1472,7 +1522,7 @@ export class BotHost {
       const body = mine
         ? { x: mine.mover.position.x, y: mine.mover.position.y, z: mine.mover.position.z, stance: mine.mover.stance, alive: mine.alive }
         : api.bodyOf(id);
-      if (!body?.alive) continue;
+      if (!body?.alive || (mine ? mine.down : isDown(p))) continue;
       out.push({ id, ...body, hp: mine ? mine.hp : p.hp, maxHp: api.rules().health, team, carrying: false, human: !mine && !p.bot });
     }
     return out;
@@ -1501,7 +1551,9 @@ export class BotHost {
     }
     const prey = bot.prey ? this.prey.find((o) => o.id === bot.prey) ?? null : null;
     const eye = this.eye(bot);
-    const charge = !!prey && Math.hypot(prey.x - p.x, prey.z - p.z) < CHARGE_RANGE && this.inPlainSight(eye, prey);
+    const spitter = bot.npc?.kind === 'spitter';
+    const away = prey ? Math.hypot(prey.x - p.x, prey.z - p.z) : Infinity;
+    const charge = !!prey && away < (spitter ? SPIT_RANGE : CHARGE_RANGE) && this.inPlainSight(eye, prey);
     const escaping = bot.brain.action.move !== 1;
     if (charge) {
       const [yaw, pitch] = aimAngles(eye.x, eye.y, eye.z, prey!.x, prey!.y + 1, prey!.z);
@@ -1525,6 +1577,7 @@ export class BotHost {
       input.analog = false;
       input.sprint = this.sprints(bot);
       input.crouch = false;
+      if (spitter) input.forward = spitterStep(away);
     }
     if (this.clock < bot.jumpUntil) input.jump = true;
     bot.mover.aiming = false;
@@ -1533,6 +1586,12 @@ export class BotHost {
     p.z = Math.max(-edge, Math.min(edge, p.z));
     bot.meleeCooldown = Math.max(0, bot.meleeCooldown - dt);
     if (roundOver) return;
+    if (spitter) {
+      bot.spitIn -= dt;
+      if (charge && bot.spitIn <= 0 && away > CLAW_RANGE) {
+        bot.spitIn = this.throwAt(bot, 'spit', prey!) ? SPIT_EVERY * CLAW_PACE[bot.skill] * (0.8 + Math.random() * 0.4) : 0.5;
+      }
+    }
     // Fire underfoot still burns (that's all its gear does: zombies carry nothing).
     this.updateGear(bot, dt, false);
     if (!bot.alive || bot.meleeCooldown > 0) return;
@@ -1540,9 +1599,14 @@ export class BotHost {
     if (target) this.clawAt(bot, target);
   }
 
-  /** Infection's zombies always run; Horde's walkers never do */
+  /** Infection's zombies always run; of Horde's only its runners, and a boss that's had enough */
   private sprints(bot: HostedBot): boolean {
-    return bot.npc ? bot.npc.runner : true;
+    return bot.npc ? bot.npc.runner || this.enraged(bot) : true;
+  }
+
+  /** A boss under half its health comes at you running */
+  private enraged(bot: HostedBot): boolean {
+    return bot.npc?.kind === 'boss' && bot.hp < bot.npc.hp / 2;
   }
 
   /**
@@ -1580,7 +1644,8 @@ export class BotHost {
   private clawTarget(bot: HostedBot): string | null {
     const eye = this.eye(bot);
     let best: string | null = null;
-    let bestD = CLAW_RANGE * 0.9;
+    // (The big ones' arms are longer.)
+    let bestD = CLAW_RANGE * 0.9 * (bot.npc ? ZOMBIE_KINDS[bot.npc.kind].size : 1);
     for (const b of this.prey) {
       const d = Math.hypot(b.x - eye.x, b.y + 1 - eye.y, b.z - eye.z);
       if (d > bestD) continue;
@@ -1601,6 +1666,67 @@ export class BotHost {
     bot.stats.hits++;
     bot.stats.damage += Math.min(dmg, this.api.players()[target]?.hp ?? dmg);
     this.api.net.sendEventAs(bot.id, { type: 'melee', w: 'claw', o: arr(eye.x, eye.y, eye.z), hit: target, dmg, head: false });
+  }
+
+  // ---------------------------------------------------------------- down and revived (Horde, see downed.ts)
+
+  /** Out of health with someone still standing: onto the floor */
+  private fall(bot: HostedBot, killer: string, head: boolean, weapon: WeaponKind): void {
+    this.stopReviving(bot);
+    bot.hp = 0;
+    bot.burst = bot.reloadLeft = 0;
+    bot.brain.reset();
+    bot.mover.aiming = false;
+    bot.mover.stance = 'crouch';
+    bot.mover.setSolid(false);
+    bot.down = { until: Math.round(this.api.net.serverNow() + BLEED_OUT * 1000), killer, head, weapon };
+    void this.api.net.sendStateAs(bot.id, { hp: 0, shield: false, down: bot.down.until });
+  }
+
+  /** Off the floor, with `share` of its health (null: whoever calls sees to the rest) */
+  private getUp(bot: HostedBot, share: number | null): void {
+    if (!bot.down) return;
+    bot.down = null;
+    if (share === null) {
+      void this.api.net.sendStateAs(bot.id, { down: null });
+      return;
+    }
+    bot.hp = Math.max(1, Math.round(this.maxHp(bot) * share));
+    bot.mover.setSolid(true);
+    void this.api.net.sendStateAs(bot.id, { down: null, hp: bot.hp });
+  }
+
+  /** Someone is getting `id` up right now */
+  private helped(id: string): boolean {
+    return Object.values(this.api.players()).some((p) => p.rev === id && isUp(p));
+  }
+
+  private stopReviving(bot: HostedBot): void {
+    if (!bot.reviving) return;
+    bot.reviving = null;
+    bot.channel = 0;
+    void this.api.net.sendStateAs(bot.id, { rev: null });
+  }
+
+  /** At the teammate it went to help, with no zombie on top of them: hold still and get them up. */
+  private updateRevive(bot: HostedBot, dt: number, roundOver: boolean): void {
+    const me = bot.mover.position;
+    const id = bot.rescue;
+    const friend = id && !roundOver ? inReach(me, this.others(bot).filter((o) => o.id === id && o.alive && o.down), BOT_REVIVE_RANGE) : null;
+    const clear = !this.npcs().some((z) => z.alive && z.mover.position.distanceTo(me) < REVIVE_CLEAR);
+    if (!friend || !clear || !bot.mover.onGround) {
+      this.stopReviving(bot);
+      return;
+    }
+    if (!bot.reviving) {
+      bot.reviving = friend.id;
+      bot.channel = 0;
+      void this.api.net.sendStateAs(bot.id, { rev: friend.id });
+    }
+    bot.channel += dt;
+    if (bot.channel < REVIVE_TIME) return;
+    this.stopReviving(bot);
+    this.api.net.sendEventAs(bot.id, { type: 'revive', who: friend.id });
   }
 
   // ---------------------------------------------------------------- horde
@@ -1650,7 +1776,9 @@ export class BotHost {
     const at = this.zombieSpot();
     if (!at) return;
     this.spawnIn = spawnInterval(rec.wave);
-    const kind = zombieFor(rec.wave);
+    const up = npcs.filter((b) => b.alive).map((b) => b.npc!.kind);
+    const boss = isBossWave(rec.wave) && !rec.boss && this.bossDone !== rec.wave && !up.includes('boss');
+    const kind = zombieFor(rec.wave, Math.random, { players: this.survivorCount(), spitters: up.filter((k) => k === 'spitter').length, boss });
     const body = npcs.find((b) => !b.alive && this.clock - b.diedAt >= BODY_TIME);
     if (body) this.bringOn(body, kind, at);
     else if (npcs.length < NPC_RECORDS) this.addNpc(kind, at);
@@ -1671,11 +1799,11 @@ export class BotHost {
     const { api } = this;
     const id = `${BOT_PREFIX}${randomId(8)}`;
     const skill = api.rules().botSkill;
-    const bot = this.newBot(id, '', skill, zombieName(kind.runner), ZOMBIES, null);
+    const bot = this.newBot(id, '', skill, zombieName(kind.kind), ZOMBIES, null);
     this.bots.set(id, bot);
     this.bringOn(bot, kind, at, false);
     api.net.addBot(id, {
-      name: bot.name, color: ZOMBIE_COLOR, team: ZOMBIES, bot: true, npc: true,
+      name: bot.name, color: ZOMBIE_COLOR, team: ZOMBIES, bot: true, npc: true, kind: kind.kind, tough: kind.toughness,
       ...this.pose(bot), gun: bot.gun, hp: bot.hp, alive: true, kills: 0, deaths: 0,
     }, { member: false })
       .catch((err: unknown) => {
@@ -1687,7 +1815,9 @@ export class BotHost {
   /** A zombie of this kind on the map at `at` (`send`: an existing record, brought back on as a new zombie) */
   private bringOn(bot: HostedBot, kind: HordeZombie, at: THREE.Vector3, send = true): void {
     bot.npc = kind;
-    bot.name = zombieName(kind.runner);
+    // (Its record went out with a name already, if it's new.)
+    if (send) bot.name = zombieName(kind.kind);
+    bot.spitIn = SPIT_EVERY * Math.random();
     bot.brain.reset();
     bot.prey = null;
     bot.goal = null;
@@ -1702,18 +1832,20 @@ export class BotHost {
     bot.spawnedAt = this.clock;
     bot.decideIn = Math.random() * ZOMBIE_DECISION;
     bot.meleeCooldown = CLAW_COOLDOWN;
-    if (send) void this.api.net.sendStateAs(bot.id, { ...this.pose(bot), name: bot.name, hp: bot.hp, alive: true });
+    if (send) void this.api.net.sendStateAs(bot.id, { ...this.pose(bot), name: bot.name, kind: kind.kind, tough: kind.toughness, hp: bot.hp, alive: true });
   }
 
   /** One of the wave's zombies is down: one fewer left to kill (counted on the round's record) */
-  private countKill(): void {
+  private countKill(kind: ZombieKind): void {
     const rec = this.api.game().horde;
     if (!rec) return;
     const wave = rec.wave;
     this.hordeLeft = Math.max(0, this.hordeLeft - 1);
+    if (kind === 'boss') this.bossDone = wave;
     this.api.net.mutateGame((g) => {
       if (!g.horde || g.horde.wave !== wave || g.horde.left <= 0) return false;
       g.horde.left -= 1;
+      if (kind === 'boss') g.horde.boss = true;
       return true;
     }).catch((err: unknown) => console.warn('Could not count the zombie', err));
   }
@@ -1730,6 +1862,7 @@ export class BotHost {
         this.respawn(bot);
         continue;
       }
+      this.getUp(bot, null);
       bot.hp = this.maxHp(bot);
       if (this.api.rules().loadout === 'standard') bot.gear.rifleReserve = RIFLE_RESERVE;
       void this.api.net.sendStateAs(bot.id, { hp: bot.hp });

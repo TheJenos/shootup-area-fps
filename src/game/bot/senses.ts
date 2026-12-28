@@ -29,6 +29,9 @@ function knowledgeOf(map: MapData): MapKnowledge {
   return k;
 }
 
+/** The map's walk grid, shared with the bots' */
+export const gridOf = (map: MapData): NavGrid => knowledgeOf(map).nav.grid;
+
 /** Distance along a ray to the first piece of the map (or `max`). `extra` adds collision groups to hit. */
 export function castWorld(
   physics: PhysicsWorld, ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, max: number, extra = 0,

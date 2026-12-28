@@ -58,7 +58,7 @@ export interface ModeRules {
 }
 
 export const LIMITS = {
-  limit: { ffa: [5, 60], tdm: [10, 150], ctf: [1, 10], snd: [2, 10], inf: [1, 4], hrd: [3, 30] } as Record<GameMode, [number, number]>,
+  limit: { ffa: [5, 60], tdm: [10, 150], ctf: [1, 10], snd: [2, 10], inf: [1, 4], hrd: [3, 30], dom: [50, 150] } as Record<GameMode, [number, number]>,
   minutes: [3, 20],
   health: [25, 200],
   respawn: [1, 10],
@@ -134,6 +134,7 @@ export const PRESETS: Preset[] = [
   { id: 'tdm', description: MODES.tdm.description, rules: baseRules('tdm') },
   { id: 'ctf', description: MODES.ctf.description, rules: baseRules('ctf') },
   { id: 'snd', description: MODES.snd.description, rules: baseRules('snd') },
+  { id: 'dom', description: MODES.dom.description, rules: baseRules('dom') },
   { id: 'inf', description: MODES.inf.description, rules: baseRules('inf') },
   { id: 'hrd', description: MODES.hrd.description, rules: baseRules('hrd') },
   preset('gungame', 'Every kill gives the next gun; finish the ladder to win', 'ffa', {
@@ -164,7 +165,7 @@ const LEGACY: Record<string, string> = { sniper: 'sniper-ffa', snipertdm: 'snipe
 
 // Function declarations (not consts): the presets above are built with these when the module loads.
 export function isBaseMode(m: unknown): m is GameMode {
-  return m === 'ffa' || m === 'tdm' || m === 'ctf' || m === 'snd' || m === 'inf' || m === 'hrd';
+  return m === 'ffa' || m === 'tdm' || m === 'ctf' || m === 'snd' || m === 'inf' || m === 'hrd' || m === 'dom';
 }
 
 function clamp(v: unknown, [min, max]: readonly [number, number], fallback: number): number {
@@ -223,6 +224,7 @@ export function goalOf(r: ModeRules): string {
     : r.base === 'ffa' ? `Every kill counts — first to ${r.limit} wins`
       : r.base === 'tdm' ? `Kills score for your team — first team to ${r.limit} wins`
         : r.base === 'ctf' ? `Take the enemy flag to your base — first to ${r.limit} capture${r.limit === 1 ? '' : 's'}. Your own flag must be home to score.`
+          : r.base === 'dom' ? `Stand in a zone to take it. Every zone you hold pays a point every 5 s — first team to ${r.limit} wins`
           : r.base === 'inf' ? `Survive until the clock runs out — anyone who dies turns. ${r.limit} zombie${r.limit === 1 ? '' : 's'} at the start, and they win once everyone has turned`
             : r.base === 'hrd' ? `Hold out together against waves of zombies, each bigger than the last. The fallen are back after each wave — survive ${r.limit} to win`
             : `Attackers plant the bomb at site A or B, defenders stop them. One life per round — first team to ${r.limit} rounds wins`;

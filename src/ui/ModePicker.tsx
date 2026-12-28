@@ -5,10 +5,10 @@ import { BOT_SKILL_OPTIONS, LIMITS, tweaks, type ModeRules } from '../game/rules
 
 /** The facts about a mode worth a glance: what wins it, how long, and what's different */
 export function modeFacts(value: ModeRules): string[] {
-  const unit = value.base === 'ctf' ? 'captures' : value.base === 'snd' ? 'rounds' : value.loadout === 'gungame' ? 'guns' : 'kills';
+  const unit = value.base === 'ctf' ? 'captures' : value.base === 'snd' ? 'rounds' : value.base === 'dom' ? 'points' : value.loadout === 'gungame' ? 'guns' : 'kills';
   if (value.base === 'hrd') return ['Co-op against zombie bots', `${value.limit} waves to win`, 'The fallen are back after each wave', ...tweaks(value)];
   if (value.base === 'inf') return [`${value.limit} zombie${value.limit === 1 ? '' : 's'} at the start`, `Survive ${value.minutes} min`, 'The dead turn', ...tweaks(value)];
-  return [`${value.limit} ${unit} to win`, `${value.minutes} min`, ...(value.base === 'snd' ? ['One life per round'] : []), ...tweaks(value)];
+  return [`${value.limit} ${unit} to win`, `${value.minutes} min`, ...(value.base === 'snd' ? ['One life per round'] : value.base === 'dom' ? ['Three zones to hold'] : []), ...tweaks(value)];
 }
 
 /** How many bots a new room starts with, and how good they are */

@@ -18,6 +18,8 @@ import { CodeJoin, RoomList, RoomSearch, useRooms, versionMessage } from './Room
 import { friendlyError } from './errors';
 import { Leaderboard } from './Leaderboard';
 import { browserProfileId } from '../net/leaderboard';
+import { ProfilePanel } from './ProfilePanel';
+import { useCareer } from './useCareer';
 import { SettingsPanel } from './SettingsPanel';
 import { afterLeave } from './GameView';
 import { MenuFrame, MenuPanel, MenuRail, ProfileChip, type MenuTab } from './MenuShell';
@@ -31,7 +33,7 @@ interface Props {
   onEnter(session: Session): void;
 }
 
-type View = 'rooms' | 'create' | 'leaderboard';
+type View = 'rooms' | 'create' | 'profile' | 'leaderboard';
 /** What's under way, and where its error belongs */
 type Action = 'quick' | 'code' | 'list' | 'create';
 
@@ -58,6 +60,7 @@ export function Lobby({ initialCode, initialError, onEnter }: Props) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const { rooms, failed: roomsFailed, retry: retryRooms } = useRooms();
   const [profileId] = useState(browserProfileId);
+  const career = useCareer(profileId);
   // Start downloading the player and gun models while the user is still in the lobby.
   useEffect(() => {
     loadCharacter().catch(() => {});
@@ -176,6 +179,7 @@ export function Lobby({ initialCode, initialError, onEnter }: Props) {
   const tabs: MenuTab[] = [
     { id: 'rooms', label: 'Rooms', short: 'Rooms', sub: 'Join a match in progress', icon: '◇', ...(rooms ? { count: rooms.length } : {}) },
     { id: 'create', label: 'Create room', short: 'Create', sub: 'Pick a mode and a map', icon: '＋' },
+    { id: 'profile', label: 'Profile', short: 'Profile', sub: 'Level, challenges and looks', icon: '◆' },
     { id: 'leaderboard', label: 'Leaderboard', short: 'Ranks', sub: 'The best of everyone', icon: '★' },
   ];
 
@@ -240,7 +244,7 @@ export function Lobby({ initialCode, initialError, onEnter }: Props) {
 
   return (
     <MenuFrame
-      profile={<ProfileChip name={name} title="Your name on this browser (change it in Settings)" />}
+      profile={<ProfileChip name={name} level={career?.level.level} title="Your name on this browser (change it in Settings)" />}
       onSettings={() => setSettingsOpen(true)}
       // An invite is counting down to joining: nothing heavy until it's done (or cancelled).
       backdropDelay={invite === 'auto' ? 4000 : undefined}
@@ -323,6 +327,12 @@ export function Lobby({ initialCode, initialError, onEnter }: Props) {
             note="You'll get a code to share once you're in."
             onExit={backToRooms}
           />
+        </MenuPanel>
+      )}
+
+      {view === 'profile' && (
+        <MenuPanel id="profile" title={name}>
+          <ProfilePanel profileId={profileId} name={name} career={career} />
         </MenuPanel>
       )}
 

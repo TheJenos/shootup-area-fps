@@ -42,12 +42,24 @@ export interface PlayerState {
   ab?: string;
   /** The held gun's rounds, "magazine/reserve" ("23/90"; "23/" when the reserve is endless), for whoever watches */
   am?: string;
+  /** Horde: on the floor, and dead at this time (server ms) unless a teammate gets us up (see game/downed.ts) */
+  down?: number;
+  /** Horde: who we're getting back on their feet right now */
+  rev?: string;
   /** Watching rather than playing: no body, no hitboxes, not in the standings */
   spec?: boolean;
   /** A bot, played by the room owner's client */
   bot?: boolean;
   /** One of Horde's zombies: a bot the game brings on, not a player (left out of the standings and the lobby) */
   npc?: boolean;
+  /** Horde's zombies: which kind, and how many times over its health it takes to kill (missing: once) */
+  kind?: ZombieKind;
+  tough?: number;
+  /** Their level, and what they wear ("pattern.finish.helmet": see game/looks.ts); bots have neither */
+  lv?: number;
+  /** Their Discord picture, when playing from Discord (discord/avatar.ts) */
+  av?: string;
+  look?: string;
   /** Team in TDM / CTF; absent in free-for-all */
   team?: Team;
   /** Match stats, reported by each player about themselves */
@@ -99,6 +111,9 @@ export interface RoundEnd {
   at?: number;
   /** The map for the next round (same size and generator version as this one) */
   nextSeed?: string;
+  /** The maps to vote between, and who voted for which (an index); `nextSeed` is the leader (see game/vote.ts) */
+  choices?: string[];
+  votes?: Record<string, number>;
   mvp?: MvpInfo;
 }
 
@@ -139,7 +154,10 @@ export type GunKind = 'rifle' | 'shotgun' | 'sniper' | 'deagle';
  * What can kill: a gun, the knife, a grenade, the enemy flag swung as a club (CTF carriers), the bomb going off (S&D)
  * or a zombie's claws (Infection)
  */
-export type WeaponKind = GunKind | 'knife' | 'grenade' | 'flag' | 'molotov' | 'turret' | 'mine' | 'bomb' | 'claw';
+export type WeaponKind = GunKind | 'knife' | 'grenade' | 'flag' | 'molotov' | 'turret' | 'mine' | 'bomb' | 'claw' | 'acid';
+
+/** Horde's zombies (see game/zombies.ts for how they differ) */
+export type ZombieKind = 'walker' | 'runner' | 'brute' | 'spitter' | 'boss';
 
 export interface KillEvent {
   type: 'kill';
@@ -207,9 +225,9 @@ export interface BlastEvent {
   dep?: Record<string, number>;
 }
 
-/** A molotov or flashbang was thrown; every client simulates the arc and sets it off where it lands. */
+/** A molotov or flashbang was thrown (or a zombie spat); every client simulates the arc and sets it off where it lands. */
 export interface ThrownEvent {
-  type: 'molotov' | 'flash';
+  type: 'molotov' | 'flash' | 'spit';
   id: string;
   o: Vec3Tuple;
   v: Vec3Tuple;
@@ -246,8 +264,35 @@ export interface ScanEvent {
   r: number;
 }
 
+/** What a ping points at: a spot, an enemy or something to pick up */
+export type PingKind = 'go' | 'enemy' | 'item';
+
+/** Someone marked `p` for their team (everyone gets it; only teammates show it). */
+export interface PingEvent {
+  type: 'ping';
+  p: Vec3Tuple;
+  k: PingKind;
+  /** What's lying there (`item`) */
+  item?: PickupType;
+  /** Who it is (`enemy`): teammate bots go looking for them */
+  who?: string;
+}
+
+/** A gesture everyone sees (see game/emotes.ts) */
+export type EmoteKind = 'wave' | 'cheer' | 'point' | 'salute';
+export interface EmoteEvent {
+  type: 'emote';
+  k: EmoteKind;
+}
+
+/** Horde: a teammate on the floor was helped up (their own client puts them back on their feet) */
+export interface ReviveEvent {
+  type: 'revive';
+  who: string;
+}
+
 export type OutgoingEvent =
-  | ShotEvent | KillEvent | GrenadeEvent | BlastEvent | SmokeEvent | MeleeEvent | ThrownEvent | TurretEvent | ScanEvent | MineEvent;
+  | PingEvent | EmoteEvent | ReviveEvent | ShotEvent | KillEvent | GrenadeEvent | BlastEvent | SmokeEvent | MeleeEvent | ThrownEvent | TurretEvent | ScanEvent | MineEvent;
 
 /** An event as stored in the database, stamped by the sender. */
 export type GameEvent = OutgoingEvent & { from: string; t: number };
@@ -289,7 +334,25 @@ export interface LobbyRecord {
 }
 
 /** Base mode types; prebuilt and custom modes are rule sets on top (see game/rules.ts). */
-export type GameMode = 'ffa' | 'tdm' | 'ctf' | 'snd' | 'inf' | 'hrd';
+export type GameMode = 'ffa' | 'tdm' | 'ctf' | 'snd' | 'inf' | 'hrd' | 'dom';
+
+/** Domination: the zones, and each one's record (see game/domination.ts) */
+export type ZoneId = 'a' | 'b' | 'c';
+export interface DomZone {
+  /** Whose it is (missing: nobody's yet) */
+  owner?: Team;
+  /** Who's taking it, how far they'd got at `t` (0..1), and how fast it goes from there (1: one player's pace; below 0: running down) */
+  by?: Team;
+  p?: number;
+  rate?: number;
+  /** Server ms of the last change */
+  t: number;
+}
+export interface DomRecord {
+  zones: Record<ZoneId, DomZone>;
+  /** Server ms the zones were last paid for */
+  paid: number;
+}
 
 export type Team = 'red' | 'blue';
 
@@ -358,6 +421,10 @@ export interface HordeRecord {
   wave: number;
   at: number;
   left: number;
+  /** This wave's boss is dead (waves without one never say) */
+  boss?: boolean;
+  /** Who's ready for the wave to start early (during the break) */
+  ready?: Record<string, true>;
 }
 
 /** Round state at rooms/{code}/game, changed only through transactions. */
@@ -388,8 +455,15 @@ export interface GameRecord {
   inf?: InfRecord;
   /** Horde: the waves; missing until the first is set up */
   horde?: HordeRecord;
+  /** Domination: the zones; missing until the referee sets them up */
+  dom?: DomRecord;
   /** Horde: the furthest wave this room has reached, kept from round to round */
   hordeBest?: number;
+  /**
+   * Someone is alone in the room: the round doesn't count until they have company (see game/warmup.ts).
+   * `false` switches warm-ups off for the room.
+   */
+  warm?: boolean;
   /** The mode rules, once the owner has changed them mid-room; missing means the lobby's */
   rules?: ModeRules;
 }

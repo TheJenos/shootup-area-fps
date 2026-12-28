@@ -181,8 +181,8 @@ export function ModeEditor({ initial, onCancel, onUse }: EditorProps) {
                   ? <p className="muted hint">Gun Game ends when someone clears all {rules.limit} guns.</p>
                   : range(
                     rules.base === 'ctf' ? 'Captures to win' : rules.base === 'snd' ? 'Rounds to win' : rules.base === 'tdm' ? 'Team kills to win'
-                      : rules.base === 'inf' ? 'Starting zombies' : rules.base === 'hrd' ? 'Waves to win' : 'Kills to win',
-                    'limit', lo, hi, 1, (v) => String(v),
+                      : rules.base === 'inf' ? 'Starting zombies' : rules.base === 'hrd' ? 'Waves to win' : rules.base === 'dom' ? 'Points to win' : 'Kills to win',
+                    'limit', lo, hi, rules.base === 'dom' ? 10 : 1, (v) => String(v),
                   )}
                 {rules.base !== 'hrd' && range('Time limit', 'minutes', LIMITS.minutes[0], LIMITS.minutes[1], 1, (v) => `${v} min`)}
                 {rules.base === 'hrd' ? (

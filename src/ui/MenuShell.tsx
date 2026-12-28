@@ -1,6 +1,7 @@
-import { useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Brand } from './Brand';
 import { MenuBackdrop } from './MenuBackdrop';
+import { avatarUrl } from '../discord/avatar';
 
 /*
  * The lobby's frame, as a game's main menu: a fly-over of a map behind everything (MenuBackdrop), the
@@ -57,12 +58,16 @@ export function MenuFrame({ profile, discord, onSettings, backdropDelay, childre
 }
 
 /** Who you're playing as (top right) */
-export function ProfileChip({ name, title }: { name: string; title: string }) {
+export function ProfileChip({ name, title, level, avatar }: { name: string; title: string; level?: number; avatar?: string }) {
+  const picture = avatarUrl(avatar);
+  const [broken, setBroken] = useState(false);
   return (
     <div className="lobby-profile" title={title}>
-      <span className="avatar" aria-hidden="true"><span>{name.slice(0, 1).toUpperCase()}</span></span>
+      <span className="avatar" aria-hidden="true">{picture && !broken
+        ? <img src={picture} alt="" width={38} height={38} referrerPolicy="no-referrer" onError={() => setBroken(true)} />
+        : <span>{name.slice(0, 1).toUpperCase()}</span>}</span>
       <span className="who">
-        <span className="muted">Playing as</span>
+        <span className="muted">{level ? `Level ${level}` : 'Playing as'}</span>
         <strong>{name}</strong>
       </span>
     </div>

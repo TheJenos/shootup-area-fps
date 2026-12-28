@@ -8,11 +8,15 @@ import { goalOf } from '../game/rules';
 import { MAX_BOTS } from '../game/bot/roster';
 import { keyLabel, type Bindings } from '../game/settings';
 import { MapPreview } from './MapPreview';
-import { FlagIcon, RoundClock, useCopyInvite } from './Hud';
+import { FlagIcon, RoundClock } from './Hud';
+import { useInvite } from './useInvite';
 import { useSettings } from './SettingsPanel';
+import { usePad } from './useInputName';
+import { buttonName, padControls } from '../game/gamepad';
 import { useDialogFocus } from './useDialogFocus';
 import { MenuPanel, MenuRail, type MenuTab } from './MenuShell';
 import { MatchSetup } from './MatchSetup';
+import { safeColor } from './colors';
 import { BotsPanel } from './BotsPanel';
 
 /** What each key does, with the player's own bindings. */
@@ -29,8 +33,11 @@ export function controls(b: Bindings): [key: string, action: string][] {
     [k(b.reload), 'reload'],
     [`${k(b.swap)} / wheel`, 'switch gun'],
     [k(b.interact), 'pick up / swap gun · drop flag'],
+    [`${k(b.ping)} / middle-click`, 'mark a spot for your team'],
+    [`${k(b.emote)} (hold)`, 'emotes'],
     [k(b.ability1, b.ability2, b.ability3), 'abilities'],
     [k(b.inventory), 'inventory'],
+    [k(b.shop), 'shop (Horde, between waves)'],
     [k(b.scoreboard), 'match summary (hold)'],
     ['Esc', 'this menu'],
   ];
@@ -59,7 +66,8 @@ type View = 'match' | 'controls' | 'setup' | 'bots';
  */
 export function PauseMenu({ game, hud, roomCode, onLeave, onSettings, covered = false, onIntro }: Props) {
   const { bindings } = useSettings();
-  const { copy, copied } = useCopyInvite(game, roomCode);
+  const pad = usePad();
+  const { invite, label: inviteLabel } = useInvite(game, roomCode);
   const [view, setView] = useState<View>('match');
   const owner = !!hud.owner?.me;
   // Ownership can move on while the menu's open: the owner's views go with it.
@@ -112,7 +120,7 @@ export function PauseMenu({ game, hud, roomCode, onLeave, onSettings, covered = 
         <span className="score">
           <strong>Wave {h.wave}</strong><span className="muted">/{h.waves}</span>
           <span className="muted"> · </span>
-          {h.phase === 'break' ? <span className="muted">starts in {h.startsIn}</span> : <strong style={{ color: info('red').color }}>{h.left} zombies left</strong>}
+          {h.phase === 'break' ? <span className="muted">starts in {h.startsIn}</span> : <strong style={{ color: safeColor(info('red').color) }}>{h.left} zombies left</strong>}
           <span className="muted"> · {h.standing}/{h.players} standing</span>
         </span>
       );
@@ -120,19 +128,19 @@ export function PauseMenu({ game, hud, roomCode, onLeave, onSettings, covered = 
     if (hud.inf) {
       return (
         <span className="score">
-          <strong style={{ color: info('blue').color }}>{hud.inf.survivors} {info('blue').name.toLowerCase()}</strong>
+          <strong style={{ color: safeColor(info('blue').color) }}>{hud.inf.survivors} {info('blue').name.toLowerCase()}</strong>
           <span className="muted"> · </span>
-          <strong style={{ color: info('red').color }}>{hud.inf.zombies} {info('red').name.toLowerCase()}</strong>
+          <strong style={{ color: safeColor(info('red').color) }}>{hud.inf.zombies} {info('red').name.toLowerCase()}</strong>
         </span>
       );
     }
     if (team) {
       return (
         <span className="score">
-          <strong style={{ color: info('red').color }}>{info('red').name} {hud.score.red}</strong>
+          <strong style={{ color: safeColor(info('red').color) }}>{info('red').name} {hud.score.red}</strong>
           {hud.flags && <FlagIcon status={hud.flags.red} />}
           <span className="muted"> – </span>
-          <strong style={{ color: info('blue').color }}>{hud.score.blue} {info('blue').name}</strong>
+          <strong style={{ color: safeColor(info('blue').color) }}>{hud.score.blue} {info('blue').name}</strong>
           {hud.flags && <FlagIcon status={hud.flags.blue} />}
         </span>
       );
@@ -150,7 +158,7 @@ export function PauseMenu({ game, hud, roomCode, onLeave, onSettings, covered = 
 
   const tabs: MenuTab[] = [
     { id: 'match', label: 'Match', short: 'Match', icon: '◎', sub: 'Score, clock and map' },
-    { id: 'controls', label: 'Controls', short: 'Keys', icon: '▤', sub: game.touch ? 'Playing by touch' : 'What every key does' },
+    { id: 'controls', label: 'Controls', short: 'Keys', icon: '▤', sub: pad.using ? 'Playing by controller' : game.touch ? 'Playing by touch' : 'What every key does' },
     ...(owner ? [
       { id: 'setup', label: 'Change match', short: 'Change', icon: '↻', sub: 'New mode or map' },
       { id: 'bots', label: 'Bots', short: 'Bots', icon: '◈', sub: botCount === 1 ? '1 in the room' : `${botCount} in the room` },
@@ -180,7 +188,7 @@ export function PauseMenu({ game, hud, roomCode, onLeave, onSettings, covered = 
           <p className="room pause-room">
             <span className="muted">Room</span>
             <strong>{roomCode}</strong>
-            <button type="button" onClick={copy}>{copied ? 'Copied!' : game.touch ? 'Share invite' : 'Copy invite link'}</button>
+            <button type="button" onClick={invite}>{inviteLabel}</button>
           </p>
         </header>
 
@@ -192,7 +200,7 @@ export function PauseMenu({ game, hud, roomCode, onLeave, onSettings, covered = 
             hero={
               <button type="button" className="menu-play" onClick={() => game.requestPointerLock()} aria-describedby="pause-resume-sub" autoFocus>
                 <span className="label"><span aria-hidden="true">▶</span> {game.touch ? 'Tap to play' : 'Resume'}</span>
-                <span className="sub" id="pause-resume-sub">{game.isSpectating ? 'Back to watching' : 'Back into the match'}</span>
+                <span className="sub" id="pause-resume-sub">{game.isSpectating ? 'Back to watching' : 'Back into the match'}{pad.connected && ` · ${buttonName('menu')}`}</span>
               </button>
             }
             tabs={tabs}
@@ -242,7 +250,7 @@ export function PauseMenu({ game, hud, roomCode, onLeave, onSettings, covered = 
                 {team && (
                   <p className="team">
                     {zombieMode(hud.mode) ? "You're one of the " : "You're on "}
-                    <strong style={{ color: info(team).color }}>{zombieMode(hud.mode) ? info(team).name.toLowerCase() : info(team).name}</strong>
+                    <strong style={{ color: safeColor(info(team).color) }}>{zombieMode(hud.mode) ? info(team).name.toLowerCase() : info(team).name}</strong>
                   </p>
                 )}
                 {hud.map && (
@@ -263,10 +271,21 @@ export function PauseMenu({ game, hud, roomCode, onLeave, onSettings, covered = 
                 )}
               </div>
             )}
+            {shown === 'controls' && pad.connected && (
+              <>
+                <h4 className="pad-title">Controller</h4>
+                <ul className="keys">
+                  {padControls().map(([button, does]) => (
+                    <li key={button}><kbd>{button}</kbd><span>{does}</span></li>
+                  ))}
+                </ul>
+                <h4 className="pad-title">{game.touch ? 'Touch' : 'Keyboard and mouse'}</h4>
+              </>
+            )}
             {shown === 'controls' && (game.touch ? (
               <div className="pause-touch">
                 <p className="muted touch-help">
-                  Left thumb moves (push fully to sprint), right side looks. ● fire · ◎ aim · ⤒ jump · ⤓ crouch, or slide
+                  Left thumb moves (push fully to sprint), right side looks. ● fire · ◎ aim · ⌖ mark a spot for your team · ⤒ jump · ⤓ crouch, or slide
                   while sprinting · tap an ability to use it.
                 </p>
                 {onIntro && <button type="button" onClick={onIntro}>Controls guide</button>}

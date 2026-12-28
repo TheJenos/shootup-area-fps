@@ -1,5 +1,6 @@
 import { DiscordSDK } from '@discord/embedded-app-sdk';
 import { FUNCTIONS_URL } from './patch';
+import { avatarKey } from './avatar';
 
 export interface DiscordSession {
   /** Same for everyone who joined this Activity in this voice channel: becomes the room */
@@ -9,6 +10,8 @@ export interface DiscordSession {
   guildId: string | null;
   /** Display name, cut to the game's 16 characters */
   name: string;
+  /** Their picture, as other players' games take it (avatar.ts); accounts can go without */
+  avatar?: string;
 }
 
 let session: Promise<DiscordSession> | null = null;
@@ -42,6 +45,24 @@ export function setDiscordActivity(p: Presence): void {
     console.warn('Discord presence refused', err);
     presenceBroken = true;
   });
+}
+
+let inviteRefused = false;
+
+/** Whether Discord's own invite window is worth offering: there's none in DMs, and some may not invite. */
+export const canInvite = (): boolean => !!sdkInstance?.guildId && !inviteRefused;
+
+/** Open Discord's window for inviting people to this voice channel. False if Discord wouldn't. */
+export async function openInvite(): Promise<boolean> {
+  if (!sdkInstance || !canInvite()) return false;
+  try {
+    await sdkInstance.commands.openInviteDialog();
+    return true;
+  } catch (err) {
+    console.warn('Discord refused the invite window', err);
+    inviteRefused = true;
+    return false;
+  }
 }
 
 /**
@@ -96,5 +117,6 @@ async function connect(): Promise<DiscordSession> {
   const { user } = await step('signing in to Discord', sdk.commands.authenticate({ access_token: body.access_token }));
 
   const name = (user.global_name || user.username || 'Player').trim().slice(0, 16);
-  return { instanceId: sdk.instanceId, userId: user.id, guildId: sdk.guildId ?? null, name };
+  const avatar = avatarKey(user);
+  return { instanceId: sdk.instanceId, userId: user.id, guildId: sdk.guildId ?? null, name, ...(avatar ? { avatar } : {}) };
 }

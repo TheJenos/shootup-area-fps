@@ -131,7 +131,7 @@ the HTML report, with traces and videos.
 
 ## Game modes
 
-Every mode is one of six **base types**, which decide teams, flags and how points are scored, plus a set of
+Every mode is one of seven **base types**, which decide teams, flags and how points are scored, plus a set of
 **rules** on top. The room's creator picks a mode in the lobby; the room list shows its badge and name.
 
 | Base | Goal | Default time limit | Or ends early at |
@@ -141,6 +141,7 @@ Every mode is one of six **base types**, which decide teams, flags and how point
 | **CTF** — Capture the Flag | Grab the enemy flag and bring it to your own base | 12 min | 3 captures |
 | **S&D** — Search & Destroy | One life per round: attackers plant the bomb at site A or B, defenders stop them | 20 min | 5 rounds won |
 | **INF** — Infection | Survivors vs zombies: whoever dies turns. Survive the clock, or infect everyone | 5 min | Every survivor infected |
+| **DOM** — Domination | Red vs Blue over three zones: every zone held pays a point every 5 s | 10 min | 150 points |
 | **HRD** — Horde | Everyone together against waves of zombie bots | none | 10 waves survived, or everyone down |
 
 **Rules** (`src/game/rules.ts`), all optional on top of the base:
@@ -150,7 +151,7 @@ Every mode is one of six **base types**, which decide teams, flags and how point
 | Loadout | Standard (rifle + pickups); one gun for everyone: Rifles / Shotguns / Snipers / Deagles; two guns, **Q** switches: Sniper + Deagle, Rifle + Sniper, Rifle + Shotgun, Rifle + Deagle, Shotgun + Deagle, Sniper + Shotgun; **Roulette** (a random gun each life); or the Gun Game ladder (FFA only). Everything but Standard has endless ammo and no gun or ammo pickups. Bots with two guns hold whichever suits the nearest enemy they know of |
 | Pickups | Gun pickups, ammo boxes, abilities: each on or off |
 | Headshots only | Body hits do nothing; grenades don't spawn |
-| Score limit | FFA 5–60 kills, TDM 10–150 team kills, CTF 1–10 captures, S&D 2–10 rounds; Infection: 1–4 zombies at the start; Horde: 3–30 waves to win |
+| Score limit | FFA 5–60 kills, TDM 10–150 team kills, CTF 1–10 captures, S&D 2–10 rounds, DOM 50–150 points; Infection: 1–4 zombies at the start; Horde: 3–30 waves to win |
 | Time limit | 3–20 minutes (Horde has none) |
 | Health | 25–200 HP (medkits heal up to it, the health bar and name tags scale to it) |
 | Respawn | 1–10 seconds (not in S&D: the dead sit out the rest of the round; in Infection, the zombies'; not in Horde: the fallen are back after each wave) |
@@ -163,7 +164,7 @@ Every mode is one of six **base types**, which decide teams, flags and how point
 
 | Badge | Mode | Base | What's different |
 | --- | --- | --- | --- |
-| FFA / TDM / CTF / S&D / INF / HRD | Free-for-all, Team Deathmatch, Capture the Flag, Search & Destroy, Infection, Horde | – | The plain base modes |
+| FFA / TDM / CTF / S&D / DOM / INF / HRD | Free-for-all, Team Deathmatch, Capture the Flag, Search & Destroy, Domination, Infection, Horde | – | The plain base modes |
 | GG | Gun Game | FFA | Every kill hands you the next gun on a 12-step ladder; first through it wins. A knife kill sends the victim down a level. No pickups |
 | SNP | Sniper Only | FFA | Snipers only, 20 kills |
 | SNT | Sniper TDM | TDM | Snipers only, 40 team kills |
@@ -210,22 +211,47 @@ Zombies), so teammates can't hurt each other; teams can't be switched. The room 
 database holds only who turned first). Bots play both sides: survivors fight as in TDM, zombie bots run the
 routes to the nearest survivor (zombies can smell the living) and charge once they see them (`src/game/bot/zombie.ts`).
 
+**Domination** (`src/game/domination.ts`, run by `src/game/zones.ts`): three zones, A, B and C, sit a quarter, half and
+three quarters of the way along the map's main route (worked out from the map, so older maps have them too; the
+mode uses mirrored maps, as CTF does, to keep it fair). Standing in one alone takes it in 5 s, faster with two or
+three of you; with both teams in it nobody gets anywhere, and left alone a capture runs back down. Every zone held
+pays its team a point every 5 s: first to 150, or ahead when the 10 minutes are up. Kills don't score. The room owner
+referees, writing `game/dom` only when something changes. Bots share the zones out, two to each, and leave one
+on guard when ahead.
+
 **Horde** (`src/game/horde.ts`): co-op. Everyone (bots in the room too) is a survivor, starting on the blue side,
 against waves of zombie bots that the room owner's computer plays. Before each wave there's a break (10 s before
-the first, 12 s after each), counted down on the score bar. Each wave has more zombies than the last (6 for one
+the first, 20 s after each, or 3 s once everyone says they're ready), counted down on the score bar. Each wave has more zombies than the last (6 for one
 player in wave 1, 3 more each wave, 40 % more per extra player) and they're tougher (50 HP in wave 1, +10 a wave,
 up to 200), hit harder and, from wave 3, some are runners that sprint (a little slower than you can) where the
 rest shamble. They come on a few at a time (at most 4 + 2 per player at once, 14 in all) at spawn and pickup
 spots at least 20 m from every survivor, and hunt the nearest survivor (zombie bots always know where the
-living are: `src/game/bot/zombie.ts`). Whoever goes down sits the wave out, watching a teammate; clearing it brings
-everyone back for the break, healed to full with their ammo restocked. Kills don't heal in Horde. Everyone down at
-once ends the round (**Overrun on wave N**); surviving the mode's last wave (10 by default) wins it. There's no
+living are: `src/game/bot/zombie.ts`). Clearing a wave brings everyone back for the break, healed to full with their
+ammo restocked. Kills don't heal in Horde. Everyone down at once ends the round (**Overrun on wave N**); surviving the mode's last wave (10 by default) wins it. There's no
 clock. When a wave is down to its last 3 zombies they show on the radar. The room keeps its best wave from round
 to round (`game/hordeBest`). The zombies are bot records the game brings on and takes off, not on the room's bot
 list or its members, and left out of the scoreboard, the player count, the MVP and the kill feed (except your own
 kills); fallen ones are brought back on as the wave's next zombies. The room owner referees (`game/horde`: the wave,
 when it starts, and how many of its zombies are left to kill). The owner's bot skill setting decides how quickly
 the zombies strike.
+
+- **Going down** (`src/game/downed.ts` has the rules, `revival.ts` runs them): out of health during a wave with a
+  teammate still standing, you go down instead of dying. You can crawl and look around, but not shoot, and the
+  zombies leave you alone. A teammate next to you holds **E** for 3 s to get you up with 40 % health; after 25 s
+  with nobody there you're dead and sit the wave out, watching a teammate. Bots go down too, and come to get you
+  up. Alone (or the last one standing) there's no going down.
+- **Special zombies** (`ZOMBIE_KINDS` in `src/game/zombies.ts`; which come when is in `horde.ts`): **brutes** from
+  wave 4 (big, slow, 3.5 × the health, heavy claws), **spitters** from wave 6 (they keep their distance and spit
+  acid that leaves a burning pool for 4 s; at most 3 at once) and a **boss**, the Behemoth, every fifth wave. Its
+  health grows with the wave and the number of players and shows under the score bar, it's always on the radar,
+  and under half health it runs. A record can't hold more than 200 health, so the big ones divide the damage they
+  take instead (`tough` on their record).
+- **Points and the shop** (`src/game/shop.ts` has the prices and rules, `hordeShop.ts` keeps your points): a point per
+  10 damage, 10 for a kill (12 to 100 for the special ones), 50 for getting someone up, and 50 + 10 × the wave for
+  everyone when it's cleared. During a break **B** (on touch: tap your points) opens the shop: armour (soaks up 50
+  damage), a field kit (revives in half the time, all round), guns and abilities, whichever the mode has. The free heal
+  and ammo stay, so nobody has to shop. Points are yours alone, start at zero each round and survive a refresh. When
+  every player presses **Ready**, the wave starts in 3 s. Bots don't shop.
 
 **Custom modes:** **＋ New mode** (or **Customize** on any mode) opens the editor (`src/ui/ModeEditor.tsx`), a
 dialog in the menus' look that builds the mode in steps, as a room is made: **Mode** (the base as cards, the name
@@ -263,15 +289,19 @@ names map to the matching prebuilt mode).
   teammate, or get your guns back. You won't pick it straight back up until you step away from it.
   A carrier who dies (or switches team, or leaves) drops the flag where they stood. Touch your own dropped flag
   to send it home; otherwise it returns by itself after 20 s. The score bar shows where both flags are.
+- **Warm-up:** alone in a room (no bots either), the clock is held and nothing counts. When someone joins, the
+  match starts 3 s later with everything reset (`src/game/warmup.ts`). Horde has none: it can be played solo.
 - **Rounds:** the score bar shows the round clock, which turns red in the last 30 s. When the time runs out,
   the best score wins. Level at the buzzer (and anyone has scored), it's **overtime**: two more minutes, the
   clock gold with "OT" in front, and the next point wins — a team's next kill, capture or round, or in
   free-for-all the kill that puts someone clear at the top. Still level after that, it's a draw. A score limit
   ends the round early. Then:
-  1. **Results** (6 s): the winner, why the round ended, and the top three.
+  1. **Results** (9 s): the winner, why the round ended, the top three, and a **vote for the next map**: one of
+     two new ones or the same one again (click, tap, or **1**–**3**). Most votes wins, the earlier choice on a tie,
+     and the first new map if nobody votes (`src/game/vote.ts`). You can vote until the next round starts.
   2. **MVP** (10 s): a replay of the MVP's highlight, seen through their eyes, with their card and the next
      map. It's skipped when nobody got a kill or a capture.
-  3. **Next map:** a new round starts on a new map with a fresh seed. Scores reset, flags go home, pickups
+  3. **Next map:** a new round starts on the map that won the vote. Scores reset, flags go home, pickups
      are cleared and everyone respawns. The lobby list shows the map currently being played.
 
 ### MVP
@@ -494,6 +524,11 @@ Discord, with no website to visit.
 - Everyone in the same voice channel shares one match; the room code comes from Discord's instance id.
   The first player picks the mode and starts; the rest press **Join match**.
 - Players are signed in with Discord (`identify` scope only) and use their Discord display name.
+- Their Discord picture shows on the scoreboard, the results and the kill feed (a colour dot without one). The
+  room's player record carries `av`, "user id/picture hash" (`src/discord/avatar.ts`), so the others in the room
+  can see that player's Discord id. Pictures load straight from `cdn.discordapp.com`, as Discord's own examples do.
+- **Invite friends** (the channel's panel, the pause menu and the "waiting for players" banner) opens Discord's invite
+  window. Discord has none in DMs, so there it isn't offered; if Discord refuses, the room code shows instead.
 - Works on desktop and in Discord's mobile apps (touch controls, landscape).
 
 ### How it works
@@ -548,10 +583,35 @@ Discord, with no website to visit.
 | R | Reload |
 | Q / mouse wheel | Switch between the rifle and a picked-up gun |
 | V | Knife: a quick slash at arm's length, 50 damage a hit |
+| G / middle click | Mark what you're aiming at for your team (see [Pings](#pings)) |
+| B | Horde: the shop, between waves |
+| T (hold) | Emotes: wave, cheer, point or salute (see [Emotes](#emotes)) |
 | 1 / 2 / 3 | Use the ability in that slot |
 | I | Inventory (details + drop items) |
 | Tab (hold) | Match summary |
 | Esc | Pause / switch team / spectate / leave room |
+
+**With a controller** (Xbox, PlayStation or anything the browser reports with the standard layout): press any
+button to wake it, then **Menu** starts and pauses.
+
+| Button | Action |
+| --- | --- |
+| Left stick / press it | Move / sprint until you let go |
+| Right stick | Look |
+| RT / LT | Shoot / aim down sights |
+| A / B | Jump / crouch, or slide while sprinting |
+| X | Reload; or pick up, plant, defuse, revive or drop the flag when there's something to do |
+| Y / press the right stick | Switch gun / knife |
+| LB, RB, D-pad ← | Abilities 1, 2, 3 |
+| D-pad ↑ / ↓ (hold) | Mark a spot / emotes (pick with the right stick) |
+| D-pad → | Inventory, or Horde's shop between waves |
+| View (hold) | Match summary |
+
+Prompts name the controller's buttons (✕ ○ □ △ on PlayStation ones) while it's in use, and go back to keys at the
+next key press or click. Between rounds D-pad ←, ↑ and → vote for the next map; triggers change player while
+spectating. The menus themselves need a mouse, touch or keyboard. Turning slows a little with an enemy *you can
+see* near the crosshair; that and the look speed are in Settings → Controls → Controller. It's all in
+`src/game/gamepad.ts`, which feeds the same actions as the keyboard.
 
 ### Settings
 
@@ -565,9 +625,18 @@ top-right corner (off by default; green at 50+, yellow at 30+, red below), the *
 below), **V-Sync** and **Max FPS** (30 / 60 /
 120 / 144 / 165 / 240 / Unlimited; see below), **crosshair colour and
 size** (with a live preview), sound effects and music volume, screen shake, **reduce motion** (System / On /
-Off: no pulsing, zooming or camera shake; "System" follows the OS setting), **HUD size** (80–140 %; panels grow
+Off: no pulsing, zooming or camera shake; "System" follows the OS setting), **team colours** (red / blue, or
+orange / sky blue for colour blindness), **dark flashbangs** (the screen goes dark instead of bright white, for as
+long; on by default with the OS's reduce-motion setting), **vibration** (phones that can), **HUD size** (80–140 %; panels grow
 from the corner they're pinned to), a button to show the one-time tips again, and every key binding (hidden on
 touch screens, where the mouse section becomes "Look"). Settings are saved in the browser.
+
+Team colours are a matter of drawing only (`shownColor` in `src/game/palette.ts`): player records always carry the
+standard red and blue, because other clients tell the teams by them. Anything new that draws a team's colour should
+go through it. The teams keep their names, so "red" means the same side to everyone.
+
+An action added later gets its default key in settings saved before it, or a spare one if that's taken
+(`fillBindings`).
 
 **Frame rate** (`src/game/frameLoop.ts`). Browsers always put frames on screen at the display's refresh rate,
 so V-Sync here decides when the game runs its update + render, not what the monitor shows:
@@ -579,6 +648,36 @@ so V-Sync here decides when the game runs its update + render, not what the moni
 - **Max FPS** defaults to Unlimited. Phones default to V-Sync on so they don't run hot.
 - A hidden tab always falls back to `requestAnimationFrame`, which the browser pauses, so an uncapped game
   doesn't burn the CPU in the background. The FPS counter counts the game's own frames.
+
+### Pings
+
+In team modes, G, a middle click or ⌖ on touch screens marks what you're aiming at for your team, for 6 seconds: an
+enemy in plain sight (not through smoke, and not a cloaked one), something lying around by name, or just the spot.
+Teammates get a marker with the distance and your name, a ring on the radar and a sound from there; the other team
+gets nothing. You have one up at a time, and at most three in five seconds. Bots on your team take an enemy ping as
+a callout. The rules are in `src/game/pings.ts`, the sending and showing in `src/game/pinger.ts`; it travels as a
+`ping` event.
+
+### Emotes
+
+Hold `T` for a wheel of four: point the mouse at one and let go, or press `1`–`4`. On touch, tap ☺ and then one.
+Everyone sees you wave, cheer, point (where you're looking) or salute, gun put away; you see its icon. Walking,
+shooting, aiming or being knocked down ends it, and there's a second between one and the next. Not while carrying a
+flag, and zombies don't. The wheel and the poses are in `src/game/emotes.ts`; it travels as an `emote` event.
+
+### Levels, challenges and looks
+
+- **Levels** come from your global leaderboard score plus bonus points, so past rounds count. The next level takes
+  100 points, then 50 more each time, up to level 50. Your level shows in the lobby, on the scoreboard, and with the
+  results of each round.
+- **Daily challenges:** three a day, the same for everyone, picked by the UTC date from the pool in
+  `src/game/progress.ts`. They're counted when a round finishes and are worth 100 points each.
+- **Looks:** uniform patterns, gun finishes and helmet colours, unlocked by level and chosen on the lobby's **Profile**
+  tab (`src/game/looks.ts` has the list). Patterns only lighten and darken the uniform's own colour, so teams stay
+  easy to tell apart; zombies and bots wear none. The choice travels on the player record as `look`, the level as `lv`.
+- They're stored at `profiles/{profileId}` (`src/net/profile.ts`), with the same ids as the leaderboard. The database rules
+  cap how much one write can add, but like the leaderboard it's reported by each player's own browser: fine among
+  friends, not cheat-proof. **Deploy the rules before releasing this**, or looks and challenges can't be saved.
 
 ### Leaderboards
 
@@ -699,11 +798,14 @@ On a touch device the game switches to on-screen controls and plays in landscape
   forward to sprint.
 - **Look:** drag anywhere on the right side.
 - **Buttons:** ● fire (drag on it to keep aiming while you shoot), ◎ aim down sights (toggle), ⤒ jump,
-  ⤓ crouch (toggle; tap while sprinting to slide, and you stand back up when the slide ends), ↻ reload.
+  ⤓ crouch (toggle; tap while sprinting to slide, and you stand back up when the slide ends), ↻ reload,
+  ⌖ mark a spot for your team.
   Tap an ability slot to use it. ☰ toggles the scoreboard (it has a Close button), 🎒 opens the inventory and
   ❚❚ opens the menu.
 - The first time you play on a touch screen, a guide labels every button in place; the menu's **Controls
   guide** button brings it back.
+- Phones that can buzz when you're hit, get a kill or die, and the screen stays on during a match
+  (`src/game/phone.ts`).
 - Several fingers work at once (move, look and shoot together).
 - **Landscape:**
   - Android browsers go fullscreen and lock to landscape when you tap to play.
@@ -726,6 +828,9 @@ stocked separately from abilities) and go into a second slot when you stand on o
 | 💥 | Shotgun | Pump, 9 pellets | 12 / 18 per pellet | 6 + 12 | Falls off from 7 m to 25% at 28 m; ~100+ up close |
 | 🎯 | Sniper | Bolt action | 75 / 150 | 5 + 10 | Scope zooms to an 18° view; wild from the hip; falls off from 80 m to 80% at 160 m (a headshot still kills) |
 | 🔫 | Deagle | Semi-auto | 50 / 100 | 7 + 21 | Two body shots or one headshot; heavy recoil; falls off from 15 m to 50% at 45 m |
+
+**Legs.** Gun hits below the hips do three quarters of the damage (15 with the rifle), standing or crouched. Bots' bullets
+follow the same rule (`src/game/hitModel.ts`).
 
 **Knife.** Everyone always has one: **V** (rebindable as "Knife"; 🔪 on touch screens) slashes at the nearest
 enemy within 2.2 m in front of you for a flat **50 damage**, head or body (it still counts in headshots-only
@@ -1063,6 +1168,7 @@ src/
     SettingsPanel.tsx   settings dialog: tabs down the side, key binding editor
     ModeEditor.tsx      custom mode editor (the same dialog), in steps: mode, loadout cards, rules, players
     StepBar.tsx         the numbered steps along the top (making a room, building a mode)
+    MapVote.tsx         the next map's choices on the results screen
     MapPreview.tsx      3D map preview (lobby and pause menu); 2D fallback without WebGL
   game/
     game.ts          game loop, shooting, damage, respawn, rendering
@@ -1085,6 +1191,20 @@ src/
                      ppo.ts (training), sim/ (headless arena + rollouts for training)
     remotePlayer.ts  other players' avatars + interpolation
     gunHold.ts       where the hands go on each gun, for other players' avatars
+    palette.ts       the team colours as this player sees them
+    pings.ts         spots marked for the team: the rules (pinger.ts sends and shows them)
+    vote.ts          the vote for the next map: choices, counting
+    warmup.ts        when a room is warming up, and when the match starts
+    horde.ts         Horde's rules: waves, which zombies come (zombies.ts: what each kind is like)
+    progress.ts      levels and daily challenges (career.ts counts ours during a match)
+    looks.ts         uniform patterns, gun finishes, helmet colours (patterns.ts paints the uniforms)
+    shop.ts          Horde's shop: prices, points and what can be bought (hordeShop.ts keeps ours)
+    gamepad.ts       controllers: sticks, buttons, button names for prompts, aim slowdown
+    emotes.ts        the emote wheel and where each gesture puts the hands
+    hitModel.ts      which hits are on the legs, for players and bots alike
+    domination.ts    Domination's rules: where the zones are, taking them, points (zones.ts runs them, zoneField.ts draws)
+    downed.ts        Horde: going down and getting up, the rules (revival.ts runs them)
+    phone.ts         vibration, and keeping the screen on
     xray.ts          flat team-colour silhouette of teammates behind cover
     ramps.ts         sloped surfaces: height lookup, wedge geometry
     deployables.ts   smoke clouds and deployable barriers
@@ -1106,7 +1226,8 @@ src/
     canvas.ts        helper for procedural textures
   discord/
     patch.ts         inside Discord: route traffic through Discord's proxy (imported first)
-    discord.ts       Discord SDK: ready, sign in, instance id
+    discord.ts       Discord SDK: ready, sign in, instance id, presence, invites
+    avatar.ts        Discord pictures: what the player record carries, and its address
   net/
     firebase.ts      Firebase init (real project or emulator)
     network.ts       RoomConnection: presence, player sync, events, empty-room cleanup

@@ -44,6 +44,8 @@ interface PoseSample {
 interface Track {
   name: string;
   color: string;
+  kind?: PlayerState['kind'];
+  look?: string;
   samples: PoseSample[];
 }
 
@@ -100,7 +102,7 @@ export class ReplayRecorder {
   }
 
   pose(
-    id: string, data: Pick<PlayerState, 'name' | 'color' | 'x' | 'y' | 'z' | 'yaw' | 'pitch' | 'alive' | 'stance' | 'aim' | 'gun'>, t: number,
+    id: string, data: Pick<PlayerState, 'name' | 'color' | 'x' | 'y' | 'z' | 'yaw' | 'pitch' | 'alive' | 'stance' | 'aim' | 'gun' | 'kind' | 'look'>, t: number,
   ): void {
     let track = this.tracks.get(id);
     if (!track) {
@@ -109,6 +111,8 @@ export class ReplayRecorder {
     }
     track.name = data.name;
     track.color = data.color;
+    if (data.kind) track.kind = data.kind;
+    if (data.look) track.look = data.look;
     const alive = data.alive !== false;
     const last = track.samples[track.samples.length - 1];
     const stance = data.stance ?? 'stand';
@@ -346,7 +350,7 @@ export class ReplayDirector {
     for (const [id, t] of recorder.tracks) {
       const first = sampleAt(t.samples, this.start) ?? t.samples.find((s) => s.t <= this.end);
       if (!first) continue;
-      const data: PlayerState = { ...first, name: t.name, color: t.color, hp: 100, kills: 0, deaths: 0 };
+      const data: PlayerState = { ...first, name: t.name, color: t.color, ...(t.kind ? { kind: t.kind } : {}), ...(t.look ? { look: t.look } : {}), hp: 100, kills: 0, deaths: 0 };
       const ghost = opts.standIns?.take(data) ?? new RemotePlayer(`replay:${id}`, data, opts.scene, opts.character);
       this.ghosts.set(id, ghost);
     }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CRAWL_SPEED } from './downed';
 import { keyFor, settings } from './settings';
 import type { PhysicsWorld } from './physics';
 import type { Stance } from '../types';
@@ -52,12 +53,18 @@ export class LocalPlayer {
     window.addEventListener('keyup', (e) => this.keys.delete(e.code), { signal });
     window.addEventListener('blur', () => this.keys.clear(), { signal });
     document.addEventListener('mousemove', (e) => {
-      if (!this.enabled) return;
+      if (!this.enabled || this.mouseTaken?.(e.movementX, e.movementY)) return;
       const { sensitivity, invertY } = settings.get();
       const scale = MOUSE_SENSITIVITY * sensitivity * this.lookScale;
       this.look(-e.movementX * scale, -e.movementY * scale * (invertY ? -1 : 1));
     }, { signal });
   }
+
+  /** Something else is using the mouse right now (true: we don't look around with it) */
+  mouseTaken: ((dx: number, dy: number) => boolean) | null = null;
+
+  /** Down (Horde): all we can do is crawl */
+  crawling = false;
 
   get position(): THREE.Vector3 { return this.mover.position; }
   get velocity(): THREE.Vector3 { return this.mover.velocity; }
@@ -153,6 +160,15 @@ export class LocalPlayer {
     input.sprint = !this.firing && (this.touchSprint || !!held('sprint'));
     input.crouch = this.touchCrouch || !!held('crouch');
     input.jump = this.touchJump || !!held('jump');
+    if (this.crawling) {
+      // On the floor: slowly, low, any way we like.
+      const n = Math.max(1, Math.hypot(input.forward, input.strafe));
+      input.analog = true;
+      input.forward *= CRAWL_SPEED / n;
+      input.strafe *= CRAWL_SPEED / n;
+      input.sprint = input.jump = false;
+      input.crouch = true;
+    }
     this.mover.step(dt, this.yaw, move ? input : null);
     this.settleRecoil(dt);
     if (this.mover.landed > 0) this.dip = Math.min(LAND_DIP_MAX, Math.max(this.dip, this.mover.landed * LAND_DIP_PER_SPEED));

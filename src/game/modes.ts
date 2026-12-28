@@ -52,6 +52,10 @@ export const MODES: Record<GameMode, ModeDef> = {
     name: 'Search & Destroy', short: 'S&D', description: 'One life per round: plant the bomb or stop it', teams: true, chooseTeams: true, limit: 5, timeLimit: 20 * 60, pickups: true,
     goal: 'Attackers plant the bomb at site A or B, defenders stop them. One life per round — first team to 5 rounds wins.',
   },
+  dom: {
+    name: 'Domination', short: 'DOM', description: 'Red vs Blue over three zones', teams: true, chooseTeams: true, limit: 150, timeLimit: 10 * 60, pickups: true,
+    goal: 'Stand in a zone to take it. Every zone you hold pays a point every 5 s — first team to 150 wins.',
+  },
   inf: {
     name: 'Infection', short: 'INF', description: 'Survive the zombies — or join them', teams: true, chooseTeams: false, limit: 1, timeLimit: 5 * 60, pickups: true,
     goal: 'Survive until the clock runs out. Anyone who dies turns into a zombie, and the zombies win once everyone has.',
@@ -88,8 +92,8 @@ export const teamInfo = (team: Team, mode: GameMode): { name: string; color: str
 
 export const otherTeam = (t: Team): Team => (t === 'red' ? 'blue' : 'red');
 
-/** Seconds the winner screen stays up after a round ends */
-export const RESULTS_TIME = 6;
+/** Seconds the winner screen stays up after a round ends (time to look, and to vote for the next map) */
+export const RESULTS_TIME = 9;
 /** Seconds of MVP replay after that, before the next map loads */
 export const MVP_TIME = 10;
 /** The round clock turns red for the last this-many seconds */

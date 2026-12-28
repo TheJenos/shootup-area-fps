@@ -1,5 +1,5 @@
-import { MAX_RECORD_HP } from './zombies';
-import type { HordeRecord } from '../types';
+import { MAX_RECORD_HP, ZOMBIE_KINDS } from './zombies';
+import type { HordeRecord, ZombieKind } from '../types';
 
 /*
  * Horde: everyone together (the survivors) against waves of zombie bots, each wave bigger and tougher
@@ -12,9 +12,11 @@ import type { HordeRecord } from '../types';
  * time and counts each kill off), and it starts each wave once the last is cleared, or calls the round.
  */
 
-/** Seconds before the first wave, and between waves */
+/** Seconds before the first wave, and between waves (time for the shop: see shop.ts) */
 export const FIRST_BREAK = 10;
-export const BREAK = 12;
+export const BREAK = 20;
+/** Everyone ready: the wave starts in this many seconds instead */
+export const READY_IN = 3;
 /** The most zombies on the map at once, whatever the wave: each is a body every client draws and animates */
 export const MAX_ALIVE = 14;
 /** The most zombies one wave can have */
@@ -49,26 +51,75 @@ export const zombieHp = (wave: number): number => Math.min(MAX_RECORD_HP, 50 + 1
 /** Seconds between a Horde zombie's swipes (at normal bot skill: see CLAW_PACE): slower than Infection's */
 export const CLAW_COOLDOWN = 0.9;
 
-/** One zombie of wave `wave`: its health, how hard its claws hit, and whether it runs (walkers shamble) */
+/** When each special kind starts turning up, and how often from then on */
+const BRUTES_FROM = 4;
+const SPITTERS_FROM = 6;
+/** The most spitters on the map at once: their acid closes ground off */
+export const MAX_SPITTERS = 3;
+/** Every this many waves ends with a boss in it */
+export const BOSS_EVERY = 5;
+/** It takes this many times over its health to kill a brute (its record can't hold more health than anyone's) */
+const BRUTE_TOUGHNESS = 3.5;
+/** Hardest any zombie's claws hit */
+const MAX_CLAW = 60;
+
+export const isBossWave = (wave: number): boolean => wave > 0 && wave % BOSS_EVERY === 0;
+
+/** How many times over its health it takes to kill wave `wave`'s boss: more for later ones, and for more players */
+export const bossToughness = (wave: number, players: number): number =>
+  Math.round((8 + Math.max(1, wave)) * (1 + 0.6 * (Math.max(1, players) - 1)));
+
+/** One zombie of wave `wave`: its health, how many times over it takes to kill, how hard its claws hit, and whether it runs (the rest shamble) */
 export interface HordeZombie {
+  kind: ZombieKind;
   hp: number;
+  toughness: number;
   claw: number;
   runner: boolean;
 }
 
-export function zombieFor(wave: number, rand: () => number = Math.random): HordeZombie {
+/** What's on the map as the next one is picked */
+export interface Pack {
+  /** Survivors playing */
+  players: number;
+  /** Spitters on their feet */
+  spitters: number;
+  /** The wave's boss still has to come */
+  boss: boolean;
+}
+
+function pickKind(w: number, pack: Pack, rand: () => number): ZombieKind {
+  if (pack.boss) return 'boss';
+  const roll = rand();
+  const brutes = w >= BRUTES_FROM ? Math.min(0.15, 0.05 + (w - BRUTES_FROM) * 0.015) : 0;
+  const spitters = w >= SPITTERS_FROM && pack.spitters < MAX_SPITTERS ? 0.12 : 0;
+  // No runners in the first two waves; more each wave after, up to half.
+  const runners = Math.max(0, Math.min(0.5, (w - 2) * 0.08));
+  if (roll < brutes) return 'brute';
+  if (roll < brutes + spitters) return 'spitter';
+  return roll < brutes + spitters + runners ? 'runner' : 'walker';
+}
+
+export function zombieFor(wave: number, rand: () => number = Math.random, pack: Pack = { players: 1, spitters: 0, boss: false }): HordeZombie {
   const w = Math.max(1, wave);
+  const kind = pickKind(w, pack, rand);
   return {
+    kind,
     hp: zombieHp(w),
-    claw: Math.min(45, 18 + 3 * (w - 1)),
-    // None in the first two waves; more each wave after, up to half.
-    runner: rand() < Math.min(0.5, (w - 2) * 0.08),
+    toughness: kind === 'boss' ? bossToughness(w, pack.players) : kind === 'brute' ? BRUTE_TOUGHNESS : 1,
+    claw: Math.min(MAX_CLAW, Math.round(Math.min(45, 18 + 3 * (w - 1)) * ZOMBIE_KINDS[kind].claw)),
+    runner: kind === 'runner',
   };
 }
 
 /** Wave `wave`, ready to be written: it starts after a break from `now` (server ms) */
 export function newWave(wave: number, players: number, now: number): HordeRecord {
   return { wave, at: now + (wave <= 1 ? FIRST_BREAK : BREAK) * 1000, left: waveSize(wave, players) };
+}
+
+/** Whether every one of `people` (the players, not bots) is ready for the wave, with enough of the break left to be worth cutting */
+export function breakCut(rec: HordeRecord | undefined, now: number, people: readonly string[]): boolean {
+  return !!rec && people.length > 0 && rec.at - now > (READY_IN + 0.5) * 1000 && people.every((id) => rec.ready?.[id]);
 }
 
 /** Who's on the survivors' side: how many are playing, and how many of them are standing */
@@ -112,7 +163,8 @@ export function pickSpawn(spots: readonly Spot[], survivors: readonly Spot[], ra
   return pool[Math.floor(rand() * pool.length)]!.i;
 }
 
-/** Zombies' names in the kill feed: walkers one of these, runners "Runner" */
+/** Zombies' names in the kill feed: walkers one of these, the rest by their kind */
 const WALKERS = ['Walker', 'Shambler', 'Rotter', 'Biter', 'Groaner', 'Lurker', 'Crawler', 'Stumbler'];
-export const zombieName = (runner: boolean, rand: () => number = Math.random): string =>
-  (runner ? 'Runner' : WALKERS[Math.floor(rand() * WALKERS.length)]!);
+const NAMES: Record<Exclude<ZombieKind, 'walker'>, string> = { runner: 'Runner', brute: 'Brute', spitter: 'Spitter', boss: 'Behemoth' };
+export const zombieName = (kind: ZombieKind, rand: () => number = Math.random): string =>
+  (kind === 'walker' ? WALKERS[Math.floor(rand() * WALKERS.length)]! : NAMES[kind]);

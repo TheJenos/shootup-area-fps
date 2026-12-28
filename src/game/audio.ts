@@ -261,6 +261,12 @@ export function playTone(freq: number, ms: number, volume = 0.4, type: Oscillato
 
 /** The planted bomb's beep, from the bomb (`at`); without a place, `volume` already falls with distance */
 export const playBombBeep = (volume = 1, at?: Where) => { playTone(1680, 70, 0.35 * volume, 'square', 0, at, 15); };
+/** A teammate's ping (from where they marked), or our own: two quick notes, higher for an enemy */
+export function playPing(enemy: boolean, at?: Where): void {
+  const [a, b] = enemy ? [988, 1319] : [784, 1047];
+  playTone(a, 80, 0.3, 'triangle', 0, at, 25);
+  playTone(b, 130, 0.3, 'triangle', 0.08, at, 25);
+}
 /** Planting or defusing: a tick every half second of holding the key */
 export const playChannelTick = () => { playTone(900, 35, 0.22, 'sine'); };
 /** Three rising notes: the bomb is down */
@@ -371,8 +377,9 @@ export function playKnifeHit(volume = 1, pan = 0, at?: Where): void {
  * A zombie's groan: the hurt cry slowed right down and dulled, from `at` (someone else's) or centred (our own,
  * on turning). Each a little different.
  */
-export function playGrowl(volume = 1, at?: Where): void {
-  play('hurt', { volume: 0.75 * volume, rate: 0.42 * vary(0.12), lowpass: 1500, bass: 5, at, ref: 6 });
+/** @param pitch 1 for a common zombie; the bigger, the lower */
+export function playGrowl(volume = 1, at?: Where, pitch = 1): void {
+  play('hurt', { volume: 0.75 * volume, rate: 0.42 * pitch * vary(0.12), lowpass: 1500, bass: 5, at, ref: 6 });
 }
 
 /** The pole connecting: a heavy thump. */

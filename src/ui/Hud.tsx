@@ -1,17 +1,25 @@
 import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useCountdown } from './useCountdown';
 import { LOW_HEALTH, type Game } from '../game/game';
-import type { FeedEntry, FlagStatus, HordeView, HudState, InfView, MatchEnd, SndView, WatchedView } from '../game/hudStore';
+import type { DownView, FeedEntry, FlagStatus, HordeView, ZoneView, HudState, InfView, MatchEnd, SndView, WatchedView } from '../game/hudStore';
 import { ABILITIES, type SlotView } from '../game/abilities';
 import { MVP_TIME, TEAM_INFO, otherTeam, teamInfo } from '../game/modes';
 import type { GameMode, Team, WeaponKind } from '../types';
 import { MatchSummary } from './MatchSummary';
 import { SettingsPanel, useSettings } from './SettingsPanel';
 import { keyLabel } from '../game/settings';
+import { fireName, padControls } from '../game/gamepad';
+import { useInputName, usePad } from './useInputName';
+import { useInvite } from './useInvite';
+import { Face } from './Face';
 import { PERF_DEBUG, perfStats } from '../game/perfStats';
 import { InventoryPanel } from './InventoryPanel';
+import { ShopPanel } from './ShopPanel';
 import { TouchControls, TouchTopButtons } from './TouchControls';
 import { TouchIntro } from './TouchIntro';
+import type { Gains } from '../game/career';
+import { MapVote } from './MapVote';
+import { EmoteWheel } from './EmoteWheel';
 import { PauseMenu, controls } from './PauseMenu';
 import { GUNS } from '../game/guns';
 import type { GunKind } from '../types';
@@ -34,6 +42,7 @@ const CONTROLS_CARD_MS = 8_000;
 /** The key list, with the player's own bindings, for a few seconds on the first match (Esc shows it again) */
 function ControlsCard() {
   const { bindings } = useSettings();
+  const pad = usePad();
   const [shown, setShown] = useState(true);
   useEffect(() => {
     const timer = setTimeout(() => setShown(false), CONTROLS_CARD_MS);
@@ -44,44 +53,19 @@ function ControlsCard() {
     <aside id="controls-card" role="note" aria-label="Controls">
       <h3>Controls</h3>
       <ul className="keys">
-        {controls(bindings).map(([key, action]) => (
+        {(pad.using ? padControls() : controls(bindings)).map(([key, action]) => (
           <li key={action}><kbd>{key}</kbd><span>{action}</span></li>
         ))}
       </ul>
-      <p className="muted">Esc shows these again</p>
+      <p className="muted">{pad.using ? 'The menu' : 'Esc'} shows these again</p>
     </aside>
   );
 }
 
 /** The icon the kill feed and death screen use for a weapon. */
 export const weaponIcon = (w: WeaponKind): string =>
-  (w === 'bomb' ? '🧨' : w === 'grenade' ? '💣' : w === 'knife' ? '🔪' : w === 'flag' ? '⚑' : w === 'molotov' ? '🔥' : w === 'turret' ? '🤖' : w === 'mine' ? '💥'
+  (w === 'bomb' ? '🧨' : w === 'grenade' ? '💣' : w === 'knife' ? '🔪' : w === 'flag' ? '⚑' : w === 'molotov' ? '🔥' : w === 'acid' ? '🧪' : w === 'turret' ? '🤖' : w === 'mine' ? '💥'
     : w === 'claw' ? '🧟' : GUNS[w]?.icon ?? '▸');
-
-/** Copy (or, on phones, share) the invite link for this room. */
-export function useCopyInvite(game: Game, roomCode: string): { copy(): void; copied: boolean } {
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
-  const copy = () => {
-    const url = `${location.origin}${location.pathname}?room=${roomCode}`;
-    if (game.touch && typeof navigator.share === 'function') {
-      navigator.share({ title: 'Arena FPS', text: `Join my match, room ${roomCode}`, url }).catch(() => {});
-      return;
-    }
-    // No clipboard (not a secure context, or inside Discord): the code is on screen next to the button.
-    if (!navigator.clipboard) {
-      game.hud.toast(`Copy the room code: ${roomCode}`);
-      return;
-    }
-    navigator.clipboard.writeText(url).then(() => {
-      setCopied(true);
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => setCopied(false), 1500);
-    }).catch(() => game.hud.toast(`Couldn't copy — the room code is ${roomCode}`));
-  };
-  return { copy, copied };
-}
 
 const readFlag = (key: string): boolean => {
   try {
@@ -123,7 +107,7 @@ export function Hud({ game, roomCode, onLeave }: Props) {
     const timer = setTimeout(() => setSlowConnect(true), SLOW_CONNECT_MS);
     return () => clearTimeout(timer);
   }, [hud.connecting]);
-  const { copy, copied } = useCopyInvite(game, roomCode);
+  const { invite, short: inviteLabel } = useInvite(game, roomCode);
   // "Reconnecting…" that drags on gets a way out too.
   const [slowOffline, setSlowOffline] = useState(false);
   useEffect(() => {
@@ -149,6 +133,10 @@ export function Hud({ game, roomCode, onLeave }: Props) {
   // (Horde is fine to play alone.)
   const waitingAlone = hud.playerCount === 1 && inMatch && !hud.paused && !hud.matchEnd && !hud.offline && !hud.horde;
 
+  // A teammate on the floor, or a bomb, comes before a gun lying there.
+  const down = hud.horde?.down ?? null;
+  const prompt = down?.state === 'reach' ? down.prompt : down ? null : hud.snd?.prompt ?? hud.gunPrompt;
+
   return (
     <div id="hud" className={classes || undefined} style={{ '--hud-scale': Math.min(hudScale, game.touch ? 1.2 : 1.4) } as React.CSSProperties}>
       {/* What the visual banners say, for screen readers */}
@@ -159,12 +147,12 @@ export function Hud({ game, roomCode, onLeave }: Props) {
 
       {/* First, so every HUD panel draws on top of the scope's black surround. */}
       {hud.scoped && !hud.death && <ScopeOverlay />}
-      {!hud.death && !hud.spectate && <Crosshair ads={hud.aiming} />}
+      {!hud.death && !hud.spectate && !hud.matchEnd && hud.horde?.down?.state !== 'down' && <Crosshair ads={hud.aiming} />}
       {hud.hitmarker.n > 0 && (
         // A new key remounts the element, which restarts the CSS animation.
         <div key={`hit-${hud.hitmarker.n}`} id="hitmarker" className={`show${hud.hitmarker.head ? ' head' : ''}${hud.hitmarker.kill ? ' kill' : ''}`} aria-hidden="true" />
       )}
-      {hud.killConfirm && !hud.death && (
+      {hud.killConfirm && !hud.death && !hud.matchEnd && (
         <div key={`kc-${hud.killConfirm.n}`} id="kill-confirm" aria-hidden="true">ELIMINATED <strong>{hud.killConfirm.name}</strong></div>
       )}
       {hud.controlsCard > 0 && !hud.paused && <ControlsCard key={`cc-${hud.controlsCard}`} />}
@@ -175,6 +163,7 @@ export function Hud({ game, roomCode, onLeave }: Props) {
         <div
           key={`flash-${hud.flash.n}`}
           id="flashbang"
+          className={hud.flash.soft ? 'soft' : undefined}
           aria-hidden="true"
           style={{ '--flash': hud.flash.strength, animationDuration: `${hud.flash.seconds}s` } as React.CSSProperties}
         />
@@ -182,7 +171,7 @@ export function Hud({ game, roomCode, onLeave }: Props) {
       {!hud.death && hud.hp <= hud.maxHp * LOW_HEALTH && inMatch && (
         <div id="low-health" aria-hidden="true" style={{ '--lh': 1 - Math.max(0, hud.hp) / (hud.maxHp * LOW_HEALTH) } as React.CSSProperties} />
       )}
-      {hud.announce && (
+      {hud.announce && hud.matchEnd?.phase !== 'results' && (
         <div key={`ann-${hud.announce.n}`} id="announce" aria-hidden="true" style={{ animationDuration: `${hud.announce.ms}ms` }}>
           <strong>{hud.announce.text}</strong>
           {hud.announce.sub && <span>{hud.announce.sub}</span>}
@@ -190,12 +179,19 @@ export function Hud({ game, roomCode, onLeave }: Props) {
       )}
       {/* Always mounted, so toasts show while spectating and during the MVP replay too. */}
       {/* Not while planting or defusing: the progress bar is the prompt then (and a gun nearby would cover it). */}
-      {(hud.snd?.prompt ?? hud.gunPrompt) && !hud.death && !hud.spectate && !hud.paused && !hud.snd?.channel && (
-        <GunPrompt text={(hud.snd?.prompt ?? hud.gunPrompt)!} touch={game.touch} onTap={() => game.interact()} />
+      {prompt && !hud.death && !hud.spectate && !hud.paused && !hud.snd?.channel && (
+        <GunPrompt text={prompt} touch={game.touch} onTap={() => game.interact()} />
       )}
       {hud.snd?.channel && !hud.death && !hud.paused && (
-        <BombProgress channel={hud.snd.channel} touch={game.touch} onCancel={() => game.interact()} />
+        <HoldProgress kind={hud.snd.channel.kind} label={hud.snd.channel.kind === 'plant' ? 'Planting the bomb' : 'Defusing the bomb'}
+          progress={hud.snd.channel.progress} touch={game.touch} onCancel={() => game.interact()} />
       )}
+      {down?.state === 'helping' && !hud.death && !hud.paused && (
+        <HoldProgress kind="revive" label={`Reviving ${down.name}`} progress={down.progress} touch={game.touch} onCancel={() => game.interact()} />
+      )}
+      {down?.state === 'down' && !hud.death && !hud.paused && !hud.matchEnd && <DownPanel down={down} />}
+      {hud.emotePick !== null && !hud.death && !hud.paused && <EmoteWheel game={game} pick={hud.emotePick} touch={game.touch} />}
+      {hud.emoting && !hud.death && !hud.paused && <div id="emoting" aria-hidden="true">{hud.emoting}</div>}
       <div id="toasts" aria-hidden="true">
         {/* While the menu is open its card shows the toast instead (nothing draws over the menu). */}
         {hud.toast && !(hud.paused && !intro) && <div key={`toast-${hud.toast.n}`} className="toast">{hud.toast.text}</div>}
@@ -206,7 +202,7 @@ export function Hud({ game, roomCode, onLeave }: Props) {
       {showMinimap && (hud.watched || (!hud.death && !hud.spectate && !hud.matchEnd)) && <div id="minimap" ref={mountMinimap} />}
       {!hud.death && !hud.spectate && !hud.killcam && !hud.matchEnd && !hud.paused && <div id="objective-layer" ref={mountMarkers} />}
       {/* Status banners hang under the score bar, in its column, so the two never overlap. */}
-      <ScoreBar hud={hud}>
+      <ScoreBar hud={hud} game={game}>
         {hud.offline && !hud.connecting && (
           <div id="offline-banner" className="hud-banner danger" role="status">
             <span className="spinner" aria-hidden="true" />{slowOffline ? 'Still reconnecting…' : 'Reconnecting…'}
@@ -215,8 +211,8 @@ export function Hud({ game, roomCode, onLeave }: Props) {
         )}
         {waitingAlone && (
           <div id="waiting-banner" className="hud-banner" role="status">
-            Waiting for players — share room <strong>{roomCode}</strong>
-            <button type="button" onClick={copy}>{copied ? 'Copied!' : game.touch ? 'Share' : 'Copy invite'}</button>
+            {hud.clock?.warm ? 'Warm-up: the match starts when someone joins' : 'Waiting for players'} — share room <strong>{roomCode}</strong>
+            <button type="button" onClick={invite}>{inviteLabel}</button>
           </div>
         )}
       </ScoreBar>
@@ -226,7 +222,7 @@ export function Hud({ game, roomCode, onLeave }: Props) {
         <WatchedPanels watched={hud.watched} />
       ) : !hud.spectate && (
         <>
-          <HealthPanel hp={hud.hp} max={hud.maxHp} heal={hud.heal} />
+          <HealthPanel hp={hud.hp} max={hud.maxHp} heal={hud.heal} armour={hud.horde?.shop.armour} />
           <AmmoPanel hud={hud} touch={game.touch} />
           <AbilityBar
             slots={hud.slots}
@@ -242,7 +238,7 @@ export function Hud({ game, roomCode, onLeave }: Props) {
       )}
       {game.touch && (!hud.paused || intro) && !hud.connecting && !hud.death && !hud.inventoryOpen && !hud.spectate
         && hud.matchEnd?.phase !== 'mvp' && (
-        <TouchControls game={game} aiming={hud.aiming} hasSpecial={!!hud.special} />
+        <TouchControls game={game} aiming={hud.aiming} hasSpecial={!!hud.special} hasTeam={!!hud.team} />
       )}
       {/* The menu and scoreboard stay reachable while dead or spectating (the rest of the controls don't). */}
       {game.touch && (!hud.paused || intro) && !hud.connecting && !hud.inventoryOpen && hud.matchEnd?.phase !== 'mvp' && (
@@ -256,7 +252,8 @@ export function Hud({ game, roomCode, onLeave }: Props) {
         </div>
       )}
 
-      {hud.inventoryOpen && <InventoryPanel game={game} slots={hud.slots} gun={hud.special} gunRounds={hud.specialRounds} kit={hud.kit ? [hud.primary, hud.special!] : null} />}
+      {hud.shopOpen && hud.horde && <ShopPanel game={game} horde={hud.horde} shop={hud.horde.shop} />}
+      {hud.inventoryOpen && !hud.shopOpen && <InventoryPanel game={game} slots={hud.slots} gun={hud.special} gunRounds={hud.specialRounds} kit={hud.kit ? [hud.primary, hud.special!] : null} />}
 
       {hud.scoreboardOpen && !hud.paused && (
         <MatchSummary
@@ -274,15 +271,15 @@ export function Hud({ game, roomCode, onLeave }: Props) {
       )}
 
       {/* Round screens stay up behind the menu (dimmed) so a late joiner or a paused player still sees them. */}
-      {hud.matchEnd?.phase === 'results' && !hud.scoreboardOpen && <RoundResults end={hud.matchEnd} touch={game.touch} />}
-      {hud.matchEnd?.phase === 'mvp' && <MvpShowcase end={hud.matchEnd} />}
+      {hud.matchEnd?.phase === 'results' && !hud.scoreboardOpen && <RoundResults end={hud.matchEnd} game={game} mode={hud.mode} gains={hud.gains} />}
+      {hud.matchEnd?.phase === 'mvp' && <MvpShowcase end={hud.matchEnd} game={game} mode={hud.mode} />}
 
       {hud.death && !hud.paused && !hud.matchEnd && !hud.spectate && (hud.killcam
         ? <KillcamBanner killcam={hud.killcam} respawnIn={hud.death.respawnIn} touch={game.touch} onSkip={() => game.skipKillcam()} />
         : <DeathOverlay death={hud.death} />)}
 
       {intro && !hud.connecting && (
-        <TouchIntro hasSpecial={!!hud.special} onDone={() => { writeFlag(TOUCH_INTRO_KEY); setIntro(false); }} />
+        <TouchIntro hasSpecial={!!hud.special} hasTeam={!!hud.team} onDone={() => { writeFlag(TOUCH_INTRO_KEY); setIntro(false); }} />
       )}
 
       {/* Settings opens over the menu, as it does over the lobby. */}
@@ -357,20 +354,20 @@ function DeathOverlay({ death }: { death: NonNullable<HudState['death']> }) {
 function KillcamBanner({ killcam, respawnIn, touch, onSkip }: {
   killcam: NonNullable<HudState['killcam']>; respawnIn: number; touch: boolean; onSkip(): void;
 }) {
-  const { bindings } = useSettings();
+  const input = useInputName();
   return (
     <>
       <div id="killcam-frame" aria-hidden="true" />
       <div id="killcam" role="status">
         <span className="label">Kill cam</span>
-        <strong style={{ color: killcam.color }}>{killcam.killerName}</strong>
+        <strong style={{ color: safeColor(killcam.color) }}>{killcam.killerName}</strong>
         <span className="how">
           <span className="weapon" title={killcam.weapon}>{weaponIcon(killcam.weapon)}</span>
           {killcam.head && killcam.weapon !== 'grenade' && <span className="head">⌖ headshot</span>}
         </span>
         <span className="muted">{respawnIn < 0 ? 'Back next round' : respawnIn > 0 ? `Respawning in ${respawnIn}…` : 'Ready to respawn'}</span>
         <button type="button" className="skip" onPointerDown={(e) => { e.stopPropagation(); onSkip(); }}>
-          Skip{touch ? '' : ` · ${keyLabel(bindings.jump)} / click`}
+          Skip{touch ? '' : ` · ${input('jump')} / ${fireName()}`}
         </button>
       </div>
     </>
@@ -379,6 +376,7 @@ function KillcamBanner({ killcam, respawnIn, touch, onSkip }: {
 
 function SpectateBanner({ spectate, touch, label }: { spectate: NonNullable<HudState['spectate']>; touch: boolean; label: string }) {
   const { bindings } = useSettings();
+  const pad = usePad();
   const free = spectate.target === null;
   return (
     <div id="spectate">
@@ -387,6 +385,8 @@ function SpectateBanner({ spectate, touch, label }: { spectate: NonNullable<HudS
       <span className="muted">
         {touch ? (
           spectate.count > 0 ? 'tap: next player · ❚❚: menu' : 'nobody to follow · ❚❚: menu'
+        ) : pad.using ? (
+          free ? 'nobody to follow' : 'triggers: next / previous player'
         ) : (
           <>
             {free
@@ -401,11 +401,11 @@ function SpectateBanner({ spectate, touch, label }: { spectate: NonNullable<HudS
 }
 
 /** The score bar, top-centre; `children` (status banners) stack under it. */
-function ScoreBar({ hud, children }: { hud: HudState; children?: React.ReactNode }) {
+function ScoreBar({ hud, game, children }: { hud: HudState; game: Game; children?: React.ReactNode }) {
   const { team, score, flags, rules } = hud;
   if (hud.snd) return <SndScoreBar hud={hud} snd={hud.snd}>{children}</SndScoreBar>;
   if (hud.inf) return <InfScoreBar hud={hud} inf={hud.inf}>{children}</InfScoreBar>;
-  if (hud.horde) return <HordeScoreBar hud={hud} horde={hud.horde}>{children}</HordeScoreBar>;
+  if (hud.horde) return <HordeScoreBar hud={hud} horde={hud.horde} game={game}>{children}</HordeScoreBar>;
   const { limit, short } = rules;
   /** Free-for-all: outright ahead of everyone else */
   const leading = score.mine > 0 && score.mine > (score.leader?.kills ?? 0);
@@ -461,6 +461,7 @@ function ScoreBar({ hud, children }: { hud: HudState; children?: React.ReactNode
         </div>
         {teamBox('blue')}
       </div>
+      {hud.zones && <ZoneStrip zones={hud.zones} />}
       {carrying?.state === 'carried' && carrying.mine && (
         <div className="flag-banner carrying">You have the flag — bring it to your base!</div>
       )}
@@ -561,16 +562,37 @@ function InfScoreBar({ hud, inf, children }: { hud: HudState; inf: InfView; chil
   );
 }
 
+/** Domination: a badge per zone in its owner's colour, filling up in the colour of whoever's taking it */
+function ZoneStrip({ zones }: { zones: ZoneView[] }) {
+  return (
+    <div className="zone-strip" role="group" aria-label="Zones">
+      {zones.map((z) => (
+        <div
+          key={z.id}
+          className={`zone ${z.owner ?? 'neutral'}${z.contested ? ' contested' : ''}${z.here ? ' here' : ''}`}
+          aria-label={`Zone ${z.name}: ${z.owner ? TEAM_INFO[z.owner].name : 'nobody'}${z.contested ? ', contested' : z.by ? `, ${TEAM_INFO[z.by].name} taking it` : ''}`}
+        >
+          {z.by && <i className={z.by} style={{ height: `${z.progress * 100}%` }} />}
+          <b>{z.name}</b>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** Horde: the wave, the survivors still standing, the zombies left in it, and the break before the next. */
-function HordeScoreBar({ hud, horde, children }: { hud: HudState; horde: HordeView; children?: React.ReactNode }) {
+function HordeScoreBar({ hud, horde, game, children }: { hud: HudState; horde: HordeView; game: Game; children?: React.ReactNode }) {
   const { rules } = hud;
+  const input = useInputName();
+  const { points, open, ready } = horde.shop;
+  const { boss } = horde;
   const status = horde.phase === 'break' ? `Wave ${horde.wave} in ${horde.startsIn}` : horde.phase === 'cleared' ? 'Wave cleared' : 'Hold them off';
   let banner: { text: string; tone: 'carrying' | 'alert' | 'subtle' } | null = null;
   if (horde.phase === 'break') {
     banner = { text: horde.wave === 1 ? 'They\'re coming — find a spot you can hold together' : 'Regroup and restock: the next wave is bigger', tone: 'subtle' };
-  } else if (horde.phase === 'live' && horde.players > 1 && horde.standing === 1 && !horde.out) {
-    banner = { text: "You're the last one standing — clear the wave to bring everyone back", tone: 'alert' };
-  } else if (horde.phase === 'live' && horde.left > 0 && horde.left <= 3) {
+  } else if (horde.phase === 'live' && horde.players > 1 && horde.standing === 1 && !horde.out && horde.down?.state !== 'down') {
+    banner = { text: `You're the last one standing — ${horde.fallen ? 'get someone up, or ' : ''}clear the wave${horde.fallen ? '' : ' to bring everyone back'}`, tone: 'alert' };
+  } else if (horde.phase === 'live' && horde.left > 0 && horde.left <= 3 && horde.down?.state !== 'down' && !horde.boss) {
     banner = { text: `${horde.left} left — they're on your radar`, tone: 'carrying' };
   }
   return (
@@ -593,28 +615,53 @@ function HordeScoreBar({ hud, horde, children }: { hud: HudState; horde: HordeVi
           <span className="muted">{horde.best > 0 ? `best: wave ${horde.best}` : 'left'}</span>
         </div>
       </div>
+      {boss && (
+        <div className="boss-bar" role="meter" aria-label={`${boss.name}'s health`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(boss.health * 100)}>
+          <span>{boss.name}</span>
+          <div className="bar"><div style={{ width: `${boss.health * 100}%` }} /></div>
+        </div>
+      )}
+      {!hud.spectate && (game.touch && open ? (
+        <button type="button" className="horde-points" onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); game.openShop(); }}>
+          <strong>{points}</strong> points · Shop
+        </button>
+      ) : (
+        <div className="horde-points">
+          <strong>{points}</strong> points{open && <> · <kbd>{input('shop')}</kbd> shop{ready.of > 1 && ready.count > 0 && ` · ${ready.count}/${ready.of} ready`}</>}
+        </div>
+      ))}
       {banner && <div className={`flag-banner ${banner.tone}`}>{banner.text}</div>}
       {children}
     </div>
   );
 }
 
-/** Planting or defusing: a bar that fills while the key is held. */
-function BombProgress({ channel, touch, onCancel }: { channel: NonNullable<SndView['channel']>; touch: boolean; onCancel(): void }) {
-  const label = channel.kind === 'plant' ? 'Planting the bomb' : 'Defusing the bomb';
+/** Down in Horde: how long we have, and whether anyone's on their way */
+function DownPanel({ down }: { down: Extract<DownView, { state: 'down' }> }) {
+  return (
+    <div id="down-panel" className={down.helper ? 'helped' : undefined} role="status">
+      <strong>You're down</strong>
+      <span>{down.helper ? `${down.helper} is getting you up` : `${down.left} s for a teammate to reach you`}</span>
+      <div className="bar"><div style={{ width: `${(down.left / down.of) * 100}%` }} /></div>
+    </div>
+  );
+}
+
+/** Planting, defusing or reviving: a bar that fills while the key is held. */
+function HoldProgress({ kind, label, progress, touch, onCancel }: { kind: 'plant' | 'defuse' | 'revive'; label: string; progress: number; touch: boolean; onCancel(): void }) {
   return (
     <div
       id="bomb-progress"
-      className={channel.kind}
+      className={kind}
       role="progressbar"
       aria-label={label}
       aria-valuemin={0}
       aria-valuemax={100}
-      aria-valuenow={Math.round(channel.progress * 100)}
+      aria-valuenow={Math.round(progress * 100)}
       onPointerDown={touch ? (e) => { e.preventDefault(); e.stopPropagation(); onCancel(); } : undefined}
     >
       <span>{label}…{touch ? ' (tap to stop)' : ''}</span>
-      <div className="bar"><div style={{ width: `${channel.progress * 100}%` }} /></div>
+      <div className="bar"><div style={{ width: `${progress * 100}%` }} /></div>
     </div>
   );
 }
@@ -625,6 +672,7 @@ function formatClock(seconds: number): string {
 
 export function RoundClock({ clock }: { clock: HudState['clock'] }) {
   if (!clock) return null;
+  if (clock.warm) return <span className="clock warm" title="Nothing counts until someone joins">Warm-up</span>;
   return (
     <span className={`clock${clock.urgent ? ' urgent' : ''}${clock.overtime ? ' overtime' : ''}`} title={clock.overtime ? 'Overtime: next point wins' : undefined}>
       {clock.overtime && <small>OT </small>}{formatClock(clock.left)}
@@ -633,8 +681,9 @@ export function RoundClock({ clock }: { clock: HudState['clock'] }) {
 }
 
 /** First screen after a round: who won, why, and the top three. */
-function RoundResults({ end, touch }: { end: MatchEnd; touch: boolean }) {
-  const { bindings } = useSettings();
+function RoundResults({ end, game, mode, gains }: { end: MatchEnd; game: Game; mode: GameMode; gains: Gains | null }) {
+  const { touch } = game;
+  const input = useInputName();
   const outcome = end.draw ? 'draw' : end.won ? 'won' : 'lost';
   return (
     <div id="round-over" className={`overlay ${outcome}`}>
@@ -645,23 +694,39 @@ function RoundResults({ end, touch }: { end: MatchEnd; touch: boolean }) {
           {end.top.map((p, i) => (
             <li key={`${p.name}-${i}`}>
               <span className="place">{i + 1}</span>
-              <span className="dot" style={{ background: safeColor(p.color) }} />
+              <Face avatar={p.avatar} color={p.color} />
               <strong>{p.name}</strong>
               <span className="muted">{p.score}</span>
             </li>
           ))}
         </ol>
       )}
+      {gains && <GainsLine gains={gains} />}
+      {end.vote && <MapVote game={game} vote={end.vote} mode={mode} nextIn={end.nextMapIn} />}
       <p className="muted">
         {end.mvp ? `MVP in ${end.nextIn}…` : `Next map in ${end.nextIn}…`} ·{' '}
-        {touch ? 'tap ☰ for the scoreboard' : <>hold <kbd>{keyLabel(bindings.scoreboard)}</kbd> for the scoreboard</>}
+        {touch ? 'tap ☰ for the scoreboard' : <>hold <kbd>{input('scoreboard')}</kbd> for the scoreboard</>}
       </p>
     </div>
   );
 }
 
+/** What the round did for our level: the points, the bar, and anything finished or unlocked */
+function GainsLine({ gains }: { gains: Gains }) {
+  const { from, to } = gains;
+  const extras = [...gains.finished.map((t) => `✓ ${t}`), ...gains.unlocked.map((t) => `Unlocked: ${t}`)];
+  return (
+    <div className="gains" role="status">
+      <strong>{to.level > from ? `Level ${to.level}!` : `Level ${to.level}`}</strong>
+      <span className="bar" aria-hidden="true"><i style={{ width: `${to.need ? (to.into / to.need) * 100 : 100}%` }} /></span>
+      <span>+{gains.points}{to.need > 0 && <span className="muted"> · {(to.need - to.into).toLocaleString('en')} to level {to.level + 1}</span>}</span>
+      {extras.length > 0 && <span className="extras">{extras.join(' · ')}</span>}
+    </div>
+  );
+}
+
 /** Second screen: letterboxed replay of the MVP's highlight, with their card. */
-function MvpShowcase({ end }: { end: MatchEnd }) {
+function MvpShowcase({ end, game, mode }: { end: MatchEnd; game: Game; mode: GameMode }) {
   const mvp = end.mvp;
   if (!mvp) return null;
   return (
@@ -681,7 +746,9 @@ function MvpShowcase({ end }: { end: MatchEnd }) {
         {/* Restarts per round; runs for the length of the MVP screen. */}
         <div className="progress"><i style={{ animationDuration: `${MVP_TIME}s` }} /></div>
       </div>
-      {end.nextMap && (
+      {end.vote ? (
+        <div className="next-map"><MapVote game={game} vote={end.vote} mode={mode} nextIn={end.nextMapIn} /></div>
+      ) : end.nextMap && (
         <div className="next-map">
           <span className="muted">Next map in {end.nextIn}</span>
           <strong>{end.nextMap.name}</strong>
@@ -733,7 +800,7 @@ function DamageDirections({ indicators }: { indicators: HudState['damageIndicato
   );
 }
 
-const HealthPanel = memo(function HealthPanel({ hp, max, heal }: { hp: number; max: number; heal: HudState['heal'] }) {
+const HealthPanel = memo(function HealthPanel({ hp, max, heal, armour = 0 }: { hp: number; max: number; heal: HudState['heal']; armour?: number }) {
   const pct = Math.max(0, Math.min(100, (hp / max) * 100));
   const color = pct > 60 ? 'var(--good)' : pct > 30 ? 'var(--accent)' : 'var(--danger)';
   return (
@@ -746,13 +813,14 @@ const HealthPanel = memo(function HealthPanel({ hp, max, heal }: { hp: number; m
       <div className="bar" aria-hidden="true">
         <div id="health-bar" style={{ width: `${pct}%`, background: color }} />
       </div>
+      {armour > 0 && <span className="armour" aria-label={`Armour ${armour}`}>🦺 {armour}</span>}
     </div>
   );
 });
 
 function AmmoPanel({ hud, touch }: { hud: HudState; touch: boolean }) {
   const { ammo, magSize: max, reloading, gun, reserve, special, primary } = hud;
-  const { bindings } = useSettings();
+  const input = useInputName();
   if (hud.claws) {
     return (
       <div id="ammo" className="panel melee claws">
@@ -767,7 +835,7 @@ function AmmoPanel({ hud, touch }: { hud: HudState; touch: boolean }) {
       <div id="ammo" className="panel melee">
         <div className="gun-slots"><span className="gun-slot on">⚑ Flag</span></div>
         <span id="ammo-value">MELEE</span>
-        <div id="reload-hint" className="show">{touch ? '● TO SWING' : 'CLICK TO SWING'} · GUNS STOWED</div>
+        <div id="reload-hint" className="show">{touch ? '● TO SWING' : `${fireName().toUpperCase()} TO SWING`} · GUNS STOWED</div>
       </div>
     );
   }
@@ -776,7 +844,7 @@ function AmmoPanel({ hud, touch }: { hud: HudState; touch: boolean }) {
   const classes = [low && 'low', reloading && 'reloading', dry && 'dry'].filter(Boolean).join(' ');
   // One line under the count, most urgent first.
   const hint = reloading ? 'RELOADING'
-    : ammo === 0 && (reserve === null || reserve > 0) ? `${touch ? '↻' : keyLabel(bindings.reload)} TO RELOAD`
+    : ammo === 0 && (reserve === null || reserve > 0) ? `${touch ? '↻' : input('reload')} TO RELOAD`
       : dry ? 'NO AMMO — FIND A BOX'
         : low ? 'LOW AMMO' : '';
   const slot = (kind: GunKind) => (
@@ -856,7 +924,7 @@ function perfLine(elapsedMs: number): string {
 
 /** Standing on a gun: the key that takes it (on touch screens the prompt itself is the button). */
 function GunPrompt({ text, touch, onTap }: { text: string; touch: boolean; onTap(): void }) {
-  const { bindings } = useSettings();
+  const input = useInputName();
   if (touch) {
     return (
       <button
@@ -869,7 +937,7 @@ function GunPrompt({ text, touch, onTap }: { text: string; touch: boolean; onTap
       </button>
     );
   }
-  return <div id="gun-prompt" role="status"><kbd>{keyLabel(bindings.interact)}</kbd> {text}</div>;
+  return <div id="gun-prompt" role="status"><kbd>{input('interact')}</kbd> {text}</div>;
 }
 
 const KillFeed = memo(function KillFeed({ entries, mode }: { entries: FeedEntry[]; mode: GameMode }) {
@@ -884,14 +952,14 @@ const KillFeed = memo(function KillFeed({ entries, mode }: { entries: FeedEntry[
         ) : (
           <li key={e.id} className={e.mine ? 'me' : undefined}>
             <span style={{ color: safeColor(e.killer.color) }}>
-              {tag(e.killerTeam)}{e.killer.bot && !e.killer.npc && <span className="badge bot">BOT</span>}{e.killer.name}{e.me === 'killer' && <span className="you"> (you)</span>}
+              {tag(e.killerTeam)}{e.killer.bot && !e.killer.npc && <span className="badge bot">BOT</span>}<Face avatar={e.killer.av} color={e.killer.color} bare />{e.killer.name}{e.me === 'killer' && <span className="you"> (you)</span>}
             </span>
             <span className="weapon">
               {weaponIcon(e.weapon)}
               {e.weapon !== 'grenade' && e.head && <span className="head"> ⌖ headshot</span>}
             </span>
             <span style={{ color: safeColor(e.victim.color) }}>
-              {tag(e.victimTeam)}{e.victim.bot && !e.victim.npc && <span className="badge bot">BOT</span>}{e.victim.name}{e.me === 'victim' && <span className="you"> (you)</span>}
+              {tag(e.victimTeam)}{e.victim.bot && !e.victim.npc && <span className="badge bot">BOT</span>}<Face avatar={e.victim.av} color={e.victim.color} bare />{e.victim.name}{e.me === 'victim' && <span className="you"> (you)</span>}
             </span>
           </li>
         ),
@@ -957,8 +1025,7 @@ const AbilityBar = memo(function AbilityBar(
 function AbilitySlot(
   { index, slot, shake, onUse, showKeys }: { index: number; slot: SlotView | null; shake: boolean; onUse?: (slot: number) => void; showKeys: boolean },
 ) {
-  const { bindings } = useSettings();
-  const key = keyLabel([bindings.ability1, bindings.ability2, bindings.ability3][index] ?? '');
+  const key = useInputName()((['ability1', 'ability2', 'ability3'] as const)[index] ?? 'ability1').replace('D-pad ', '');
   // Someone else's slots carry no key of ours to press.
   const kbd = showKeys && !onUse ? <kbd>{key}</kbd> : null;
   // Counts down here, in this slot alone, rather than the engine re-sending the slots ten times a second.

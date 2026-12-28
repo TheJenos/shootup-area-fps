@@ -1,4 +1,5 @@
 import { GUNS } from '../gunStats';
+import { onLegs } from '../hitModel';
 import type { GunKind, Stance } from '../../types';
 
 /*
@@ -26,6 +27,8 @@ export interface Target {
   y: number;
   z: number;
   stance: Stance;
+  /** Bigger than a person (Horde's brutes and bosses) */
+  size?: number;
 }
 
 export interface Ray {
@@ -67,24 +70,25 @@ function rayCapsule(r: Ray, x: number, z: number, y0: number, y1: number, radius
 }
 
 /** Where the ray first hits the player, if it does within `max`. `headSize`: big-head modes' heads (rules.ts) */
-export function hitPlayer(r: Ray, t: Target, max: number, headSize = 1): { dist: number; head: boolean } | null {
+export function hitPlayer(r: Ray, t: Target, max: number, headSize = 1): { dist: number; head: boolean; legs: boolean } | null {
+  const size = t.size ?? 1;
   // Cheap reject: too far from the ray to touch anything.
   const cx = t.x - r.ox;
-  const cy = t.y + 0.9 - r.oy;
+  const cy = t.y + 0.9 * size - r.oy;
   const cz = t.z - r.oz;
   const along = cx * r.dx + cy * r.dy + cz * r.dz;
-  if (along < -1.2 || along > max + 1.2) return null;
+  if (along < -1.2 * size || along > max + 1.2 * size) return null;
   const px = cx - r.dx * along;
   const py = cy - r.dy * along;
   const pz = cz - r.dz * along;
-  const reach = 1.6 + 0.4 * (headSize - 1);
+  const reach = (1.6 + 0.4 * (headSize - 1)) * size;
   if (px * px + py * py + pz * pz > reach * reach) return null;
 
-  const head = raySphere(r, t.x, t.y + HEAD_Y[t.stance] + HEAD_LIFT * (headSize - 1), t.z, HEAD_R * headSize);
-  const body = rayCapsule(r, t.x, t.z, t.y + BODY_BOTTOM, t.y + BODY_TOP[t.stance], BODY_R);
+  const head = raySphere(r, t.x, t.y + (HEAD_Y[t.stance] + HEAD_LIFT * (headSize - 1)) * size, t.z, HEAD_R * headSize * size);
+  const body = rayCapsule(r, t.x, t.z, t.y + BODY_BOTTOM * size, t.y + BODY_TOP[t.stance] * size, BODY_R * size);
   const dist = Math.min(head, body);
   if (dist > max) return null;
-  return { dist, head: head <= body };
+  return { dist, head: head <= body, legs: head > body && onLegs(r.oy + r.dy * dist, t.y, t.stance, size) };
 }
 
 /** Spread (radians) for a shot, as the player's gun has it; `aim` is how far the sights are up (0..1). */

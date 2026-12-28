@@ -18,6 +18,8 @@ import { TAG, cellCentre } from '../src/game/mapgen/layout';
 import { joined } from '../src/game/mapgen/maze';
 import { SIZE_PARAMS } from '../src/game/mapgen/spec';
 import { tPoint } from '../src/game/mapgen/symmetry';
+import { NavGrid } from '../src/game/mapgen/navgrid';
+import { ZONE_IDS, ZONE_RADIUS, mapZones } from '../src/game/domination';
 import { Rng } from '../src/game/mapgen/rng';
 
 const args = process.argv.slice(2);
@@ -33,6 +35,31 @@ const GOLDEN_SEEDS = 30;
 
 let failures = 0;
 const fail = (msg: string) => { failures++; console.log(`✗ ${msg}`); };
+
+/** Domination's zones: reachable, mostly open floor, apart from each other, and about as far for both teams */
+function checkZones(map: MapData, what: string): void {
+  const grid = new NavGrid(map.ground, map.half, map.boxes);
+  const zones = mapZones(map, grid);
+  const from = ([x, y, z]: readonly [number, number, number]) => grid.walk(grid.surface(x, z, y));
+  const walks = { red: from(map.flags.red), blue: from(map.flags.blue) };
+  const far = (team: 'red' | 'blue', id: 'a' | 'b' | 'c') => grid.reached(walks[team], zones[id].x, zones[id].z, zones[id].y, 1);
+  if (ZONE_IDS.some((id) => far('red', id) === Infinity || far('blue', id) === Infinity)) return fail(`${what}: a zone can't be reached`);
+  for (const [r, b] of [[far('red', 'a'), far('blue', 'c')], [far('red', 'b'), far('blue', 'b')]] as const) {
+    if (Math.max(r / b, b / r) > 1.3) fail(`${what}: zones ${r.toFixed(0)} m from red but ${b.toFixed(0)} m from blue`);
+  }
+  for (const id of ZONE_IDS) {
+    let all = 0;
+    let free = 0;
+    for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) {
+      if (Math.hypot(x, z) > ZONE_RADIUS) continue;
+      all++;
+      const s = grid.surface(zones[id].x + x, zones[id].z + z, zones[id].y);
+      if (s >= 0 && walks.red[s]! < Infinity) free++;
+    }
+    if (free / all < 0.5) fail(`${what}: zone ${id} is only ${Math.round((free / all) * 100)}% open`);
+    for (const other of ZONE_IDS) if (other > id && Math.hypot(zones[id].x - zones[other].x, zones[id].z - zones[other].z) < ZONE_RADIUS * 3) fail(`${what}: zones ${id} and ${other} are too close`);
+  }
+}
 
 // ---------------------------------------------------------------- engine-dependent maths
 const BANNED = /Math\.(hypot|sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|asinh|acosh|atanh|exp|expm1|log|log2|log10|log1p|pow|cbrt|random)\b|\*\*/;
@@ -202,6 +229,7 @@ for (const size of SIZES) {
     f2f.push(g.report.metrics.flagToFlag); clutter.push(g.report.metrics.clutter * 100); boxes.push(g.map.boxes.length);
     loops.push(g.map.layout!.loops); path.push(g.map.layout!.pathCells); blobs.push(g.layout.blobs.length);
     biomes.set(g.map.biome, (biomes.get(g.map.biome) ?? 0) + 1);
+    checkZones(g.map, `${seed} ${size}`);
     if (g.map.name !== mapName(seed)) fail(`${seed} ${size}: mapName ${mapName(seed)} vs ${g.map.name}`);
     if (!g.report.ok) { failed++; fail(`${seed} ${size} (${g.map.name}): ${g.report.problems.slice(0, 4).join('; ')}`); }
   }

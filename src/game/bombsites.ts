@@ -16,7 +16,7 @@ const lightGeo = new THREE.SphereGeometry(0.05, 10, 8).translate(0.17, 0.25, 0.1
 const beamGeo = new THREE.CylinderGeometry(0.06, 0.06, 10, 8, 1, true).translate(0, 5, 0);
 
 /** A big letter on a transparent canvas, for a sprite that faces the camera */
-function letterTexture(letter: string): THREE.CanvasTexture {
+export function letterTexture(letter: string, edge = '#ffb020', fill = '#ffd27a'): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = c.height = 128;
   const g = c.getContext('2d')!;
@@ -25,9 +25,9 @@ function letterTexture(letter: string): THREE.CanvasTexture {
   g.arc(64, 64, 56, 0, Math.PI * 2);
   g.fill();
   g.lineWidth = 6;
-  g.strokeStyle = '#ffb020';
+  g.strokeStyle = edge;
   g.stroke();
-  g.fillStyle = '#ffd27a';
+  g.fillStyle = fill;
   g.font = 'bold 76px system-ui, sans-serif';
   g.textAlign = 'center';
   g.textBaseline = 'middle';

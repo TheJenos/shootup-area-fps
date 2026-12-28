@@ -17,6 +17,8 @@ export interface Session {
   profileId: string;
   /** Inside a Discord server: its id, so rounds also count on that server's leaderboard */
   guildId?: string | null;
+  /** Our Discord picture, for the others in the room to see */
+  avatar?: string;
 }
 
 /** Room codes are 5 characters, or 10 for Discord voice-channel rooms (DC + 8). */

@@ -4,6 +4,7 @@ import { MODES, TEAMS, teamInfo } from '../game/modes';
 import type { GameMode } from '../types';
 import type { ModeRules } from '../game/rules';
 import { safeColor } from './colors';
+import { Face } from './Face';
 
 function formatClock(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
@@ -57,7 +58,7 @@ export function MatchSummary({ roomCode, match, rows, myMatch, mode, rules, scor
   const columns = objectives ? 11 : 10;
   const inf = mode === 'inf';
   const horde = mode === 'hrd';
-  const unit = ctf ? 'capture' : snd ? 'round' : 'kill';
+  const unit = ctf ? 'capture' : snd ? 'round' : mode === 'dom' ? 'point' : 'kill';
   // Team modes list each team under its own header (Infection: the survivors first; Horde: only them, the
   // zombies aren't players); FFA is one list.
   const groups = horde ? [{ team: 'blue' as const, rows }]
@@ -72,9 +73,11 @@ export function MatchSummary({ roomCode, match, rows, myMatch, mode, rules, scor
     <tr key={r.id} className={[r.me && 'me', r.spectating && 'spectating'].filter(Boolean).join(' ') || undefined}>
       <td className="rank">{i + 1}</td>
       <td className="player">
-        <span className="dot" style={{ background: safeColor(r.color) }} />
+        <Face avatar={r.avatar} color={r.color} />
         {r.bot && <span className="badge bot" title="Bot">BOT</span>}
+        {r.level !== null && <span className="badge level" title={`Level ${r.level}`}>{r.level}</span>}
         {r.name}{r.spectating && <span className="muted"> (spectating)</span>}
+        {r.down && <span className="badge down">DOWN</span>}
         {r === leader && (r.kills > 0 || r.captures > 0) && <span className="crown" title="Top player">👑</span>}
       </td>
       {objectives && <td>{r.captures}</td>}
@@ -102,9 +105,9 @@ export function MatchSummary({ roomCode, match, rows, myMatch, mode, rules, scor
         </div>
         {teams && !horde && (
           <div className="team-score">
-            <strong style={{ color: teamInfo('red', mode).color }}>{score.red}</strong>
+            <strong style={{ color: safeColor(teamInfo('red', mode).color) }}>{score.red}</strong>
             <span className="muted">–</span>
-            <strong style={{ color: teamInfo('blue', mode).color }}>{score.blue}</strong>
+            <strong style={{ color: safeColor(teamInfo('blue', mode).color) }}>{score.blue}</strong>
           </div>
         )}
         <div className="clock">
@@ -135,7 +138,7 @@ export function MatchSummary({ roomCode, match, rows, myMatch, mode, rules, scor
           <tbody key={g.team ?? 'all'}>
             {g.team && (
               <tr className={`team-row ${g.team}`}>
-                <td colSpan={columns} style={{ color: teamInfo(g.team, mode).color }}>
+                <td colSpan={columns} style={{ color: safeColor(teamInfo(g.team, mode).color) }}>
                   {groupLine(g.team)}
                   {g.rows.length === 0 && <span className="muted"> · nobody yet</span>}
                 </td>

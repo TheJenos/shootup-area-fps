@@ -3,7 +3,9 @@ import { baseRules, type ModeRules } from './rules';
 import type { SndPhase } from './snd';
 import type { InfPhase } from './infection';
 import type { HordePhase } from './horde';
-import type { AbilityType, GameMode, GunKind, PlayerState, SndRecord, Team, WeaponKind } from '../types';
+import type { ShopItem } from './shop';
+import type { Gains } from './career';
+import type { AbilityType, GameMode, GunKind, PlayerState, SndRecord, Team, WeaponKind, ZoneId } from '../types';
 import type { MapSize, MapSpec } from './mapgen';
 
 const FEED_LIFETIME = 5_000;
@@ -15,7 +17,7 @@ const ANNOUNCE_LIFETIME = 2_200;
 /** A minor call-out held back behind a bigger one is dropped if it has waited longer than this */
 const ANNOUNCE_STALE = 3_000;
 
-type Named = Pick<PlayerState, 'name' | 'color' | 'bot' | 'npc'>;
+type Named = Pick<PlayerState, 'name' | 'color' | 'bot' | 'npc' | 'av'>;
 
 export type FeedEntry =
   | {
@@ -29,6 +31,8 @@ export interface ScoreRow {
   id: string;
   name: string;
   color: string;
+  /** Their Discord picture (see discord/avatar.ts), if they came from there */
+  avatar: string | null;
   kills: number;
   deaths: number;
   damage: number;
@@ -45,6 +49,10 @@ export interface ScoreRow {
   bot: boolean;
   /** Watching, not playing */
   spectating: boolean;
+  /** Horde: on the floor */
+  down?: boolean;
+  /** Their level, if they've told us */
+  level: number | null;
 }
 
 /** The score shown at the top of the screen. */
@@ -134,9 +142,35 @@ export interface HordeView {
   players: number;
   /** The furthest wave this room has reached */
   best: number;
-  /** We're down until the wave is cleared */
+  /** The wave's boss, while it's up (`health`: the share left) */
+  boss: { name: string; health: number } | null;
+  /** Teammates on the floor, still to be saved */
+  fallen: number;
+  /** Dead until the wave is cleared */
   out: boolean;
+  /** On the floor, getting someone up, or next to someone who needs it */
+  down: DownView | null;
+  shop: ShopView;
 }
+
+/** Horde's shop: our points and what they buy */
+export interface ShopView {
+  points: number;
+  /** Damage our armour still soaks up */
+  armour: number;
+  /** Between waves, on our feet */
+  open: boolean;
+  /** What's for sale (while it's open); `no`: why we can't have it */
+  items: { item: ShopItem; no: string | null }[];
+  /** Voting to start the wave early */
+  ready: { me: boolean; count: number; of: number };
+}
+
+export type DownView =
+  /** Bleeding out: seconds left (`of` how many), and who's getting us up */
+  | { state: 'down'; left: number; of: number; helper: string | null }
+  | { state: 'helping'; name: string; progress: number }
+  | { state: 'reach'; prompt: string };
 
 /** A red arc around the crosshair pointing at whoever just hurt us. */
 export interface DamageIndicator {
@@ -171,13 +205,22 @@ export interface MatchEnd {
   /** Overrides the line saying why it ended ("Time's up"...) */
   headline?: string;
   /** Best three players of the round */
-  top: { name: string; color: string; score: string }[];
+  top: { name: string; color: string; avatar: string | null; score: string }[];
   mvp: MvpView | null;
   /** Seconds until the next phase (the MVP replay, or the next map) */
   nextIn: number;
   /** Seconds until the next round starts, across both phases */
   nextMapIn: number;
   nextMap: { name: string; seed: string } | null;
+  /** The vote on the next map (null: this round's record has none) */
+  vote: MapVoteView | null;
+}
+
+export interface MapVoteView {
+  /** `next`: the one it'll be as things stand */
+  options: { seed: string; name: string; spec: MapSpec; same: boolean; votes: number; next: boolean }[];
+  /** Which we voted for */
+  mine: number | null;
 }
 
 export interface MatchInfo {
@@ -191,6 +234,20 @@ export interface MyMatch {
   pickups: number;
   abilitiesUsed: number;
   dropped: number;
+}
+
+/** Domination: a zone as shown (and as the bots see it) */
+export interface ZoneView {
+  id: ZoneId;
+  name: string;
+  owner: Team | null;
+  /** Who's taking it, and how far they are (0..1) */
+  by: Team | null;
+  progress: number;
+  /** Both teams are in it: nobody gets anywhere */
+  contested: boolean;
+  /** We're standing in it */
+  here: boolean;
 }
 
 export interface HudState {
@@ -267,13 +324,15 @@ export interface HudState {
   /** Active timed effects; seconds / points left, rounded for display */
   /** Running buffs: when each ends (performance.now() ms), null when off; the shield is the damage it has left */
   buffs: { speed: number | null; shield: number | null; cloak: number | null; lifesteal: number | null; scan: number | null };
-  /** Flashbang white-out: how strong (0..1) and how long it lasts (s); `n` restarts the fade */
-  flash: { n: number; strength: number; seconds: number } | null;
+  /** Flashbang: how strong (0..1), how long it lasts (s), and dark rather than white (`soft`); `n` restarts the fade */
+  flash: { n: number; strength: number; seconds: number; soft: boolean } | null;
   /** We're cloaked (the screen edges get a cool tint) */
   cloaked: boolean;
   /** Short message near the slots, e.g. "Slots full"; `n` restarts the animation */
   toast: { n: number; text: string } | null;
+  /** A panel is up over the match: the inventory, or (`shopOpen`) Horde's shop */
   inventoryOpen: boolean;
+  shopOpen: boolean;
   match: MatchInfo | null;
   myMatch: MyMatch;
   /** The map being played */
@@ -294,11 +353,20 @@ export interface HudState {
   inf: InfView | null;
   /** Horde only */
   horde: HordeView | null;
+  /** The emote wheel: which one's picked (-1: none yet); null while it's closed */
+  emotePick: number | null;
+  /** The icon of the emote we're doing */
+  emoting: string | null;
+  /** Domination: the zones */
+  zones: ZoneView[] | null;
   /** Seconds left in the round; null before the round clock is known */
   /** Seconds left on the round clock; `overtime`: the extra time after a tie, next point wins */
-  clock: { left: number; urgent: boolean; overtime?: boolean } | null;
+  /** `warm`: it's a warm-up, so it stands still */
+  clock: { left: number; urgent: boolean; overtime?: boolean; warm?: boolean } | null;
   /** Set while the round-over screen is up */
   matchEnd: MatchEnd | null;
+  /** What the round that just ended did for our level */
+  gains: Gains | null;
   /** Announcer banner (multi-kills, streaks); `n` restarts the animation, `ms` is how long it stays */
   announce: { n: number; text: string; sub: string; ms: number } | null;
   /** Watching the match: who we're following (null = free camera) and how many players there are to follow */
@@ -351,6 +419,7 @@ const initialState: HudState = {
   cloaked: false,
   toast: null,
   inventoryOpen: false,
+  shopOpen: false,
   match: null,
   myMatch: { pickups: 0, abilitiesUsed: 0, dropped: 0 },
   map: null,
@@ -363,8 +432,12 @@ const initialState: HudState = {
   snd: null,
   inf: null,
   horde: null,
+  zones: null,
+  emotePick: null,
+  emoting: null,
   clock: null,
   matchEnd: null,
+  gains: null,
   announce: null,
   spectate: null,
   playerCount: 0,

@@ -64,6 +64,8 @@ const cases = [
   ['lobby: seed too long', 'lobby/ROOM1/seed', 'ABCDEFGHIJKLMNOPQ', false],
   ['lobby: an asymmetric map', 'lobby/ROOM1/asym', true, true],
   ['lobby: asym not a boolean', 'lobby/ROOM1/asym', 'yes', false],
+  ['lobby: a Domination room', 'lobby/ROOM2', { name: 'Zones', createdAt: 1, host: 'Tester', mode: 'dom', rules: { ...ffaRules, base: 'dom', name: 'Domination', short: 'DOM', limit: 150 } }, true],
+  ['lobby: a made-up mode', 'lobby/ROOM3', { name: 'Room', createdAt: 1, host: 'Tester', mode: 'koth' }, false],
   ['lobby: rules with bots', 'lobby/ROOM1/rules', { ...ffaRules, bots: 6, botSkill: 'hard' }, true],
   ['lobby: too many bots', 'lobby/ROOM1/rules/bots', 50, false],
   ['lobby: expert bots', 'lobby/ROOM1/rules/botSkill', 'expert', true],
@@ -78,6 +80,14 @@ const cases = [
   ['game: map fingerprint not a number', 'rooms/ROOM1/game/mapHash', 'abc', false],
   ['game: an asymmetric map', 'rooms/ROOM1/game/asym', true, true],
   ['game: asym not a boolean', 'rooms/ROOM1/game/asym', 1, false],
+  ['profile: first challenge done', 'profiles/p_browser001', { bonus: 100, day: '2026-12-28', got: { heads: 5, kills: 3 }, done: { heads: true }, look: 'camo.gold.sand' }, true],
+  ['profile: the next', 'profiles/p_browser001', { bonus: 300, day: '2026-12-29', got: { rounds: 1 }, look: 'camo.gold.sand' }, true],
+  ['profile: more points than a day has', 'profiles/p_browser001/bonus', 5000, false],
+  ['profile: points going down', 'profiles/p_browser001/bonus', 0, false],
+  ['profile: a new look', 'profiles/p_browser001/look', 'plain.stock.black', true],
+  ['profile: a look the size of a book', 'profiles/p_browser001/look', 'x'.repeat(200), false],
+  ['profile: bad id', 'profiles/hacker', { bonus: 0 }, false],
+  ['profile: unknown field', 'profiles/p_browser001/admin', true, false],
   ['unknown top-level path', 'admin/flag', true, false],
 ];
 

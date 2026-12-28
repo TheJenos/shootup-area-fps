@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { EMOTE_MAX_SPEED, emoteOf, handsFor, type EmoteDef } from './emotes';
+import { onLegs } from './hitModel';
 import { gameFx } from './gfx/surfaceFx';
 import { NameTag } from './nameTag';
 import { PoseBuffer, RENDER_DELAY, type PoseSnap } from './poseBuffer';
@@ -11,8 +13,12 @@ import { Ragdoll, type RagdollBones } from './ragdoll';
 import { BONES, cloneCharacter, GAITS, type CharacterAsset, type Gait } from './character';
 import { CARRIED_LEAN } from './flags';
 import { TEAMS, TEAM_INFO } from './modes';
-import { ZOMBIE_COLOR } from './zombies';
-import type { GunKind, PlayerState, Stance, Team } from '../types';
+import { shownColor } from './palette';
+import { HELMETS, STANDARD_LOOK, lookKey, parseLook, type FinishId, type Look } from './looks';
+import { patterned } from './patterns';
+import { ZOMBIE_COLOR, ZOMBIE_KINDS } from './zombies';
+import { isDown } from './downed';
+import type { GunKind, PlayerState, Stance, Team, ZombieKind, EmoteKind } from '../types';
 
 /** Attached to hitbox meshes so a raycast hit can be traced back to a player. */
 export interface HitboxData {
@@ -195,6 +201,8 @@ const PALM = new THREE.Vector3(0, 0.1, -0.03);
  */
 const CURL_AXIS = new THREE.Vector3(-1, 0, 0);
 const FIST: Curl = [1.3, 1.4, 1.0];
+/** An open hand (emotes) */
+const OPEN: Curl = [0.08, 0.1, 0.08];
 const THUMB_CURL = [0.75, 0.8];
 /** The head hitbox's centre from the head bone (m, in its axes): up the skull and a touch forward */
 const HEAD_HIT_OFFSET = new THREE.Vector3(0, 0.18, 0.02);
@@ -323,7 +331,18 @@ export class RemotePlayer {
   private readonly armAnim: THREE.Quaternion[] = Array.from({ length: 6 }, () => new THREE.Quaternion());
   /** The right arm's bones then the left's, in armAnim's order */
   private readonly arms: THREE.Object3D[];
+  /** The emote they're in the middle of, and how far into it (s) */
+  /** What they wear, and the parts of the body that show it (with the uniform as it came) */
+  private look: Look = STANDARD_LOOK;
+  private lookNow = lookKey(STANDARD_LOOK);
+  private readonly uniform: { mesh: THREE.Mesh; plain: THREE.BufferGeometry }[] = [];
+  private gesture: EmoteDef | null = null;
+  private gestureTime = 0;
+  private kind: ZombieKind | null = null;
+  private tough = 1;
   private stanceNow: Stance = 'stand';
+  /** On the floor (Horde), waiting for someone to get them up */
+  private down = false;
   private colorNow: string | undefined;
   /** In the right hand: one model per gun they've held, only the current one shown */
   private gunHolder = new THREE.Group();
@@ -406,7 +425,12 @@ export class RemotePlayer {
       gameFx.add(mat, mat.name === 'Skin' ? { subsurface: 'skin', rim: 0.3 } : mat.name === 'Visor' ? {} : { rim: 0.45 });
       mesh.material = mat;
       this.materials.push(mat);
+      if (mat.name === 'Uniform') this.uniform.push({ mesh, plain: mesh.geometry });
+      // The head's gear is the helmet (each part of the model is its own mesh, with its own material).
+      if (mat.name === 'Gear' && /^Swat_Head/.test(mesh.name)) mat.userData.helmet = true;
     });
+    this.wear(data.look);
+    this.setKind(data);
     this.setColor(data.color, data.team);
 
     this.mixer = new THREE.AnimationMixer(this.model);
@@ -504,8 +528,10 @@ export class RemotePlayer {
     this.targetYaw = data.yaw ?? this.targetYaw;
     this.targetPitch = data.pitch ?? this.targetPitch;
     if (typeof data.t === 'number') this.buffer.push({ t: data.t, x: next.x, y: next.y, z: next.z, yaw: this.targetYaw, pitch: this.targetPitch });
+    if (data.look !== undefined) this.setLook(data.look);
     // A colour comes with the whole record, so a missing team then means none (the owner switched to free-for-all).
     if (data.color || data.team) this.setColor(data.color ?? this.colorNow, data.color ? data.team : this.teamNow);
+    this.setKind(data);
     if (data.name) this.tag.setName(data.name);
     // One bubble: blue for a shield, a faint white shimmer for spawn protection (a shield wins).
     this.shield.material = data.shield ? shieldMat : protectMat;
@@ -533,6 +559,7 @@ export class RemotePlayer {
       this.ragdoll = null;
       this.pendingHit = null;
     }
+    this.down = isDown(data);
     if (data.stance) {
       if (data.stance === 'slide' && this.stanceNow !== 'slide') this.slideStarted = true;
       this.stanceNow = data.stance;
@@ -550,7 +577,7 @@ export class RemotePlayer {
   reveal(damage: number): void {
     if (!this.alive) return;
     this.lastHitAt = performance.now();
-    this.shownHp = Math.max(0, Math.min(this.shownHp, this.hp) - damage);
+    this.shownHp = Math.max(0, Math.min(this.shownHp, this.hp) - damage / this.tough);
     this.tag.reveal(this.hpPercent(this.shownHp));
   }
 
@@ -562,9 +589,9 @@ export class RemotePlayer {
     return (hp / this.maxHp) * 100;
   }
 
-  /** Our best guess of their health right now (server value, minus our unconfirmed hits). */
+  /** Our best guess of the damage they can still take (the server's value, minus our unconfirmed hits). */
   get displayedHp(): number {
-    return Math.min(this.shownHp, this.hp);
+    return Math.min(this.shownHp, this.hp) * this.tough;
   }
 
   /** How fast the avatar is moving across the ground (m/s, smoothed). */
@@ -612,7 +639,7 @@ export class RemotePlayer {
     this.gunNow = kind;
     let model = this.gunModels.get(kind);
     if (!model) {
-      model = buildRemoteGun(kind);
+      model = buildRemoteGun(kind, this.look.finish);
       this.gunModels.set(kind, model);
       this.gunHolder.add(model);
     }
@@ -689,7 +716,7 @@ export class RemotePlayer {
     if (show === this.occluded) return;
     this.occluded = show;
     if (show && !this.xray.length) {
-      this.xrayMaterial = makeXrayMaterial(this.colorNow ?? '#ffffff');
+      this.xrayMaterial = makeXrayMaterial(shownColor(this.colorNow ?? '#ffffff'));
       this.xray = makeXrayMeshes(this.model, this.xrayMaterial);
       // The gun they're holding is part of the silhouette too (rebuilt when they switch).
       this.buildGunXray();
@@ -765,6 +792,38 @@ export class RemotePlayer {
 
   get isZombie(): boolean {
     return this.zombie;
+  }
+
+  /** Horde: how big this one is, how hard to kill, and its colours (a record is reused for one zombie after another) */
+  private setKind(data: Partial<PlayerState>): void {
+    if (data.kind === undefined) return;
+    this.tough = data.tough ?? 1;
+    if (data.kind === this.kind) return;
+    this.kind = data.kind;
+    // (Its hitboxes grow with it, as the bots' bullets have them: hitscan.ts.)
+    this.group.scale.setScalar(ZOMBIE_KINDS[data.kind].size);
+    this.repaint();
+  }
+
+  /** They're waving, saluting... (not with their hands full) */
+  playEmote(kind: EmoteKind): void {
+    if (!this.alive || this.zombie || this.carrying || this.down) return;
+    this.gesture = emoteOf(kind) ?? null;
+    this.gestureTime = 0;
+  }
+
+  get emoting(): EmoteKind | null {
+    return this.gesture?.kind ?? null;
+  }
+
+  /** Whether a hit at height `y` is on their legs (hitModel.ts) */
+  hitOnLegs(y: number): boolean {
+    return onLegs(y, this.group.position.y, this.stanceNow, this.group.scale.y);
+  }
+
+  /** Horde's kind of zombie, if it's one of those */
+  get zombieKind(): ZombieKind | null {
+    return this.kind;
   }
 
   setNpc(on: boolean): void {
@@ -845,7 +904,7 @@ export class RemotePlayer {
     if (!on && this.cloakAmount < 0.01) this.cloakAmount = 0;
     const amount = Math.round(this.cloakAmount * 50) / 50;
     this.cloakHidden = amount > 0.5 && !this.ally;
-    this.gunHolder.visible = !this.carrying && !this.cloakHidden && !this.zombie;
+    this.gunHolder.visible = !this.carrying && !this.cloakHidden && !this.zombie && !this.gesture;
     const look = amount + (this.ally ? 10 : 0);
     if (look === this.lastCloakLook) return;
     this.lastCloakLook = look;
@@ -940,7 +999,7 @@ export class RemotePlayer {
       this.model.position.y = 0;
     }
     }
-    this.tag.update(this.alive && !this.occluded && !this.firstPerson && !this.cloakHidden && !this.npc);
+    this.tag.update(this.alive && !this.occluded && !this.firstPerson && !this.cloakHidden && !this.npc && !this.down);
     if (this.firstPerson) this.shield.visible = false;
   }
 
@@ -957,8 +1016,10 @@ export class RemotePlayer {
   /** Blend the crouch / slide pose and shrink the hitbox, name tag and shield to match. */
   private applyStance(dt: number): void {
     const ease = 1 - Math.exp(-12 * dt);
-    const crouch = this.alive && this.stanceNow === 'crouch' ? 1 : 0;
-    const slide = this.alive && this.stanceNow === 'slide' ? 1 : 0;
+    const crouch = this.alive && this.stanceNow === 'crouch' && !this.down ? 1 : 0;
+    const down = this.alive && this.down;
+    // On the floor they sit slumped back, legs out: a slide that isn't going anywhere, head down.
+    const slide = this.alive && this.stanceNow === 'slide' || down ? 1 : 0;
     this.crouchAmount += (crouch - this.crouchAmount) * ease;
     this.slideAmount += (slide - this.slideAmount) * ease;
     const c = this.crouchAmount;
@@ -1005,7 +1066,8 @@ export class RemotePlayer {
     const sinceShot = performance.now() - this.firedAt;
     const shooting = sinceShot < SHOOT_HOLD_MS;
     const ready = !this.alive ? this.readyAmount
-      : this.carrying || this.zombie || this.knifeTime >= 0 ? 1
+      : this.down ? 0
+        : this.carrying || this.zombie || this.knifeTime >= 0 ? 1
         : this.aiming || shooting || (this.gait !== 'Run' && this.slideAmount < 0.5) ? 1 : 0;
     // Snap up fast for a strike or a shot (the first bullets shouldn't leave from the hip), ease otherwise.
     const speed = this.carrying || shooting ? 16 : READY_SPEED;
@@ -1046,6 +1108,18 @@ export class RemotePlayer {
     _right.set(Math.cos(yaw), 0, -Math.sin(yaw));
     _up.crossVectors(_right, _dir).normalize();
 
+    if (this.gesture) {
+      this.gestureTime += dt;
+      // Anything else they do ends it.
+      const busy = this.gestureTime >= this.gesture.length || !this.alive || this.down || this.carrying || this.aiming || shooting || this.reloading
+        || this.knifeTime >= 0 || this.throwTime >= 0 || this.stanceNow === 'slide' || Math.hypot(this.velocity.x, this.velocity.z) > EMOTE_MAX_SPEED;
+      if (busy) this.gesture = null;
+      else {
+        this.showKnife(false);
+        this.gesturing(this.gesture);
+        return;
+      }
+    }
     if (this.carrying) {
       // The flag is in the right hand: that arm holds and swings it, the left keeps its animation.
       this.swingFlag(throwPhase, w, dt);
@@ -1228,18 +1302,19 @@ export class RemotePlayer {
     // Level forward: zombies reach ahead, not where they look.
     _fwd.set(_right.z, 0, -_right.x);
     this.head.getWorldPosition(_anchor);
+    const size = this.group.scale.x;
     for (const side of [1, -1] as const) {
       const arm = side > 0 ? this.rightArm : this.leftArm;
       const sway = Math.sin(t * 2.3 + this.swayPhase + (side > 0 ? 0 : 1.7)) * 0.05;
       _handAt.copy(_anchor)
-        .addScaledVector(_fwd, ZOMBIE_REACH.forward + sway * 0.5)
-        .addScaledVector(WORLD_UP, -ZOMBIE_REACH.down + sway)
-        .addScaledVector(_right, ZOMBIE_REACH.out * side);
+        .addScaledVector(_fwd, (ZOMBIE_REACH.forward + sway * 0.5) * size)
+        .addScaledVector(WORLD_UP, (-ZOMBIE_REACH.down + sway) * size)
+        .addScaledVector(_right, ZOMBIE_REACH.out * side * size);
       if (phase >= 0 && side > 0) {
         // Raised high and wide, then raked down and across.
         const rake = phase < 0.3 ? 0 : Math.min(1, (phase - 0.3) / 0.4);
-        const up = _tmp.copy(_anchor).addScaledVector(_fwd, 0.3).addScaledVector(WORLD_UP, 0.15).addScaledVector(_right, 0.4);
-        const down = _gunAt.copy(_anchor).addScaledVector(_fwd, 0.65).addScaledVector(WORLD_UP, -0.5).addScaledVector(_right, -0.15);
+        const up = _tmp.copy(_anchor).addScaledVector(_fwd, 0.3 * size).addScaledVector(WORLD_UP, 0.15 * size).addScaledVector(_right, 0.4 * size);
+        const down = _gunAt.copy(_anchor).addScaledVector(_fwd, 0.65 * size).addScaledVector(WORLD_UP, -0.5 * size).addScaledVector(_right, -0.15 * size);
         const swipe = up.lerp(down, 1 - (1 - rake) ** 2);
         // In from the reach, and back to it at the end.
         const blend = Math.min(1, phase / 0.2, (1 - phase) / 0.15);
@@ -1250,8 +1325,39 @@ export class RemotePlayer {
     }
   }
 
+  /** The arms of an emote: hands sent to where it wants them, in from the animation's pose and back to it. */
+  private gesturing(emote: EmoteDef): void {
+    const t = this.gestureTime;
+    const { right, left } = handsFor(emote.kind, t, this.pitch);
+    const size = this.group.scale.x;
+    _fwd.set(_right.z, 0, -_right.x);
+    this.head.getWorldPosition(_anchor);
+    for (const [side, to, arm] of [[1, right, this.rightArm], [-1, left, this.leftArm]] as const) {
+      if (!to) continue;
+      _handAt.copy(_anchor).addScaledVector(_fwd, to.forward * size).addScaledVector(WORLD_UP, to.up * size).addScaledVector(_right, to.out * side * size);
+      // Elbows out to the side (and a little down).
+      _pole.copy(_right).multiplyScalar(side).addScaledVector(WORLD_UP, -0.5);
+      reach(arm[0], arm[1], arm[2], _handAt, _pole);
+      if (to.fingers && to.palm) {
+        // The hand bone's Y runs to the fingertips, and the palm faces its -Z.
+        const dir = (d: typeof to.fingers, v: THREE.Vector3) => v.set(0, 0, 0).addScaledVector(_fwd, d.forward).addScaledVector(WORLD_UP, d.up).addScaledVector(_right, d.out * side);
+        const y = dir(to.fingers, _tmp).normalize();
+        const z = dir(to.palm, _offset).negate().addScaledVector(y, -_offset.dot(y)).normalize();
+        setWorldQuaternion(arm[2], _q.setFromRotationMatrix(_basis.makeBasis(_pole.crossVectors(y, z), y, z)));
+      }
+    }
+    this.blendArms(this.arms.length, Math.min(1, t / 0.18, (emote.length - t) / 0.2));
+  }
+
   /** The fingers round what each hand holds: the gun, the flag's pole (right hand only), or nothing (a zombie's claws). */
   private closeHands(): void {
+    if (this.gesture) {
+      // An open hand, but for pointing (the index finger out).
+      const point = this.gesture.kind === 'point';
+      this.curlFingers(0, OPEN, point ? FIST : OPEN, 1);
+      this.curlFingers(1, OPEN, OPEN, 1);
+      return;
+    }
     if (this.zombie || this.carrying) {
       this.curlFingers(0, FIST, FIST, this.zombie ? 0.45 : 1);
       this.curlFingers(1, FIST, FIST, this.zombie ? 0.45 : 0);
@@ -1343,7 +1449,7 @@ export class RemotePlayer {
     this.model.updateMatrixWorld(true);
     let lowest = Infinity;
     for (const f of this.feet) lowest = Math.min(lowest, f.getWorldPosition(_foot).y);
-    const lift = lowest - this.group.position.y - FOOT_REST;
+    const lift = lowest - this.group.position.y - FOOT_REST * this.group.scale.y;
     if (lift <= 0) return;
     // World down in the parent's space (the animation sets the position afresh every frame).
     parent.getWorldQuaternion(_q).invert();
@@ -1377,27 +1483,79 @@ export class RemotePlayer {
     this.actions.Run.timeScale = direction;
   }
 
+  /** The gun finish they have, for whoever looks through their eyes */
+  get finish(): FinishId {
+    return this.look.finish;
+  }
+
+  /** Dress as `key` says (see looks.ts) */
+  setLook(key: string | undefined): void {
+    if (this.wear(key)) this.repaint();
+  }
+
+  private wear(key: string | undefined): boolean {
+    const look = parseLook(key);
+    if (lookKey(look) === this.lookNow) return false;
+    const regun = look.finish !== this.look.finish;
+    this.look = look;
+    this.lookNow = lookKey(look);
+    // (While it's being built, there's no gun yet.)
+    if (regun && this.gunModels.size) {
+      for (const m of this.gunModels.values()) m.removeFromParent();
+      this.gunModels.clear();
+      this.setGun(this.gunNow);
+    }
+    return true;
+  }
+
+  /** The palette changed (see palette.ts): the same colour, painted again */
+  repaint(): void {
+    const color = this.colorNow;
+    this.colorNow = undefined;
+    this.setColor(color, this.teamNow);
+  }
+
   private setColor(color: string | undefined, team?: Team): void {
     if (!color) return;
     if (color === this.colorNow && team === this.teamNow) return;
     this.colorNow = color;
     this.teamNow = team;
-    this.xrayMaterial?.uniforms.color?.value.set(color);
+    const lean = this.kind && ZOMBIE_KINDS[this.kind].tint;
+    const kindTint = lean ? new THREE.Color(lean) : null;
+    // (Whose colour it is goes by the record's; what's painted, by our palette.)
+    const shown = shownColor(color);
+    this.xrayMaterial?.uniforms.color?.value.set(shown);
     const onTeam = !!(team ?? teamOfColor(color));
-    const tint = new THREE.Color(color);
+    const tint = new THREE.Color(shown);
     this.zombie = color.toLowerCase() === ZOMBIE_COLOR;
-    this.gunHolder.visible = !this.carrying && !this.cloakHidden && !this.zombie;
+    this.gunHolder.visible = !this.carrying && !this.cloakHidden && !this.zombie && !this.gesture;
+    // Zombies have had their clothes ruined.
+    const { pattern, helmet } = this.zombie ? STANDARD_LOOK : this.look;
+    for (const { mesh, plain } of this.uniform) {
+      mesh.geometry = patterned(plain, pattern);
+      const mat = mesh.material as THREE.MeshStandardMaterial;
+      if (mat.vertexColors === (pattern !== 'plain')) continue;
+      mat.vertexColors = pattern !== 'plain';
+      mat.needsUpdate = true;
+    }
+    const helmetColor = HELMETS.find((h) => h.id === helmet)?.color ?? null;
     for (const mat of this.materials) {
       const base = mat.userData.baseColor as THREE.Color;
+      if (mat.userData.helmet) {
+        if (helmetColor === null) mat.color.copy(base);
+        else mat.color.setHex(helmetColor);
+      }
       if (this.zombie) {
         if (mat.name === 'Visor') {
           mat.color.copy(ZOMBIE_EYES);
           mat.emissive.copy(ZOMBIE_EYES).multiplyScalar(1.4);
         } else if (mat.name === 'Uniform') {
           mat.color.copy(base).multiply(ZOMBIE_RAGS);
+          if (kindTint) mat.color.lerp(kindTint, 0.65);
           mat.emissive.copy(tint).multiplyScalar(0.05);
         } else if (mat.name === 'Skin') {
           mat.color.copy(base).multiply(ZOMBIE_SKIN);
+          if (kindTint) mat.color.lerp(kindTint, 0.5);
         }
       } else if (mat.name === 'Skin') {
         mat.color.copy(base);
@@ -1462,6 +1620,7 @@ export class RemotePlayer {
     this.bladeNow = 0;
     this.adsAmount = this.crouchAmount = this.slideAmount = 0;
     this.stanceNow = data.stance ?? 'stand';
+    this.down = isDown(data);
     this.setCarrying(false);
     this.cloak = !!data.cloak;
     this.cloakAmount = 0;
@@ -1470,6 +1629,7 @@ export class RemotePlayer {
     this.setFirstPerson(false);
     this.setAlly(false);
     this.setScanned(false);
+    this.setLook(data.look);
     this.setColor(data.color, data.team);
     this.setGun(data.gun ?? 'rifle');
     this.tag.setName(data.name || '???');

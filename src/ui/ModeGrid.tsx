@@ -11,7 +11,7 @@ import { ModeEditor } from './ModeEditor';
  * Edit / Delete for your own), which opens the mode editor.
  */
 
-const CLASSIC_IDS = ['ffa', 'tdm', 'ctf', 'snd'];
+const CLASSIC_IDS = ['ffa', 'tdm', 'ctf', 'snd', 'dom'];
 /** Survivors and zombies: the two base modes, then their presets */
 const isZombie = (r: ModeRules) => r.base === 'inf' || r.base === 'hrd';
 

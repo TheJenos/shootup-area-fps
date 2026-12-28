@@ -68,6 +68,18 @@ test.describe('combat', () => {
     await expect(alice.page.locator('#hitmarker')).toHaveClass(/show/);
   });
 
+  test('a leg shot does three quarters of it', async ({ duel }) => {
+    const { alice, bob, bobId } = await duel();
+    await alice.waitForRemote(bob);
+    await alice.page.evaluate((id) => {
+      const test = (window as any).game.test;
+      const [x, y, z] = test.remotePos(id);
+      test.aimAtPoint(x, y + 0.4, z);
+      test.fire();
+    }, bobId);
+    await expect.poll(async () => (await bob.state()).hp).toBe(85);
+  });
+
   test('a headshot does head damage and shows the headshot marker', async ({ duel }) => {
     const { alice, bob } = await duel();
     await alice.shoot(bob, { part: 'head' });

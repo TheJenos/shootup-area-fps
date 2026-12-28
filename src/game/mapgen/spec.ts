@@ -19,7 +19,7 @@ export interface MapSpec {
 }
 
 /** Whether a mode's maps are asymmetric (see MapSpec.asym) */
-export const asymFor = (base: string): boolean => base !== 'ctf';
+export const asymFor = (base: string): boolean => base !== 'ctf' && base !== 'dom';
 
 export const MAP_SIZES: readonly MapSize[] = ['s', 'm', 'l'];
 
