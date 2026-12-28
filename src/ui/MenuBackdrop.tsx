@@ -93,7 +93,9 @@ export function MenuBackdrop({ delay = 1200 }: { delay?: number }) {
       if (document.hidden || still()) return;
       frame = requestAnimationFrame(loop);
       if (now - last < FRAME_MS) return;
-      if (last) t += Math.min(0.1, (now - last) / 1000);
+      const dt = last ? Math.min(0.1, (now - last) / 1000) : 0;
+      t += dt;
+      world.animate(dt);
       last = now;
       render();
     };

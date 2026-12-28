@@ -85,9 +85,9 @@ export const MOTION_OPTIONS: { value: MotionPref; label: string; hint: string }[
   { value: 'full', label: 'Off', hint: 'All animations' },
 ];
 export const QUALITIES: { value: Quality; label: string; hint: string }[] = [
-  { value: 'low', label: 'Low', hint: 'No shadows, lower resolution' },
-  { value: 'medium', label: 'Medium', hint: 'Shadows, flat surfaces' },
-  { value: 'high', label: 'High', hint: 'Sharp shadows, surface detail, smooth edges (next game)' },
+  { value: 'low', label: 'Low', hint: 'No shadows or surface detail, lower resolution' },
+  { value: 'medium', label: 'Medium', hint: 'Soft shadows, surface detail, light through leaves, caustics' },
+  { value: 'high', label: 'High', hint: 'Adds reflections, ambient occlusion and lit mist; smooth edges (next game)' },
 ];
 
 export const DEFAULT_BINDINGS: Bindings = {

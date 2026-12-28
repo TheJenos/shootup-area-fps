@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { gameFx } from './gfx/surfaceFx';
 import { NameTag } from './nameTag';
 import { PoseBuffer, RENDER_DELAY, type PoseSnap } from './poseBuffer';
 import { makeXrayMaterial, makeXrayMeshes } from './xray';
@@ -355,6 +356,8 @@ export class RemotePlayer {
       // keep writing depth, so it's the same draw calls, just drawn after the opaque scene.
       mat.transparent = true;
       mat.userData.baseColor = mat.color.clone();
+      // The rim fades with the rest of them when cloaked: it's part of the colour the opacity scales.
+      gameFx.add(mat, mat.name === 'Skin' ? { subsurface: 'skin', rim: 0.3 } : mat.name === 'Visor' ? {} : { rim: 0.45 });
       mesh.material = mat;
       this.materials.push(mat);
     });

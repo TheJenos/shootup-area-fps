@@ -230,7 +230,7 @@ export function MapPreview({ map, mode, spin = true, size = SIZE }: { map: MapDa
       return;
     }
     const scene = new THREE.Scene();
-    const world = buildWorld(scene, map, { colliders: [], solids: [], ramps: [], obstacles: [] });
+    const world = buildWorld(scene, map, { colliders: [], solids: [], ramps: [], obstacles: [] }, { mist: false });
     world.setQuality('low');
     // Seen from outside, so push the fog back to just soften the far edge.
     scene.fog = new THREE.Fog(map.theme.sky, map.half * 2.75, map.half * 5.5);

@@ -9,6 +9,11 @@ import {
   type BoxSurface,
 } from './textures';
 import { propParts, whenPropsReady } from './props';
+import { buildGroundFields } from './gfx/groundFields';
+import { lookOf } from './gfx/looks';
+import { surfaceMaps, type SurfaceKey } from './gfx/relief';
+import { MIST_DENSITY, SurfaceFx, levelOf } from './gfx/surfaceFx';
+import { buildWater } from './gfx/water';
 import type { ShotShapes } from './physics';
 import type { Team } from '../types';
 
@@ -33,6 +38,10 @@ export interface WorldLists {
 export interface WorldOptions {
   /** Prop models the caller will simulate as loose physics bodies: they're left out of the static map */
   looseProps?: ReadonlySet<string>;
+  /** The effects its materials share with whatever else is in the scene (its own if left out) */
+  fx?: SurfaceFx;
+  /** Mist over the ground; off for a map seen whole from outside. Default true. */
+  mist?: boolean;
 }
 
 export interface SpawnPoint {
@@ -68,8 +77,15 @@ export interface World extends WorldLists {
   terrainUnder(minX: number, maxX: number, minZ: number, maxZ: number): { lo: number; hi: number };
   /** Whether `box` overlaps any collider (the map's or one added since, like a deployed wall) */
   blockedBy(box: THREE.Box3, pad?: number): boolean;
-  /** Shadow map resolution and surface detail (bump maps) for the graphics quality setting */
+  /** The sun, whose shadows the mist is lit through */
+  sun: THREE.DirectionalLight;
+  fx: SurfaceFx;
+  /** Shadows, surface detail, light effects and reflections for the graphics quality setting (see gfx/surfaceFx.ts) */
   setQuality(quality: Quality): void;
+  /** Move the water and mist on by `dt` seconds */
+  animate(dt: number): void;
+  /** High quality: draw what the puddles reflect, before the scene itself is drawn */
+  drawMirror(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): void;
   /** Remove the map from the scene and free its geometry and materials (textures and models are shared) */
   dispose(): void;
 }
@@ -86,7 +102,10 @@ const BOUNDARY_THICKNESS = 4;
 /** The visible perimeter walls stand this high above the highest ground along the edge */
 const PERIMETER_HEIGHT = 6;
 
-const SHADOW_SIZE: Record<Quality, number> = { low: 512, medium: 1024, high: 2048 };
+const SHADOW_SIZE: Record<Quality, number> = { low: 512, medium: 2048, high: 3072 };
+
+/** Models with leaves, which light shines through */
+const LEAFY = /^(tree|bush|planter)/;
 
 /** Footsteps on a box's top, from its texture unless the map says otherwise. */
 const stepFor = (b: { surface: BoxSurface; step?: StepSurface }): StepSurface =>
@@ -141,11 +160,29 @@ export function buildWorld(scene: THREE.Scene, map: MapData, lists: WorldLists, 
   sun.shadow.bias = -0.0005;
   root.add(sun);
 
-  const floorMap = floorTexture(theme.floorTexture, theme);
-  const floorMat = new THREE.MeshStandardMaterial({ map: floorMap, bumpMap: floorMap, bumpScale: 0.6, roughness: 0.95, vertexColors: ground !== null });
-  if (ground) paintLanes(floorMat, groundTexture(map.path), FLOOR_TILE / GROUND_TILE[map.path]);
-  /** Materials whose colour texture doubles as a bump map; the bump is dropped below high quality. */
-  const bumped: THREE.MeshStandardMaterial[] = [floorMat];
+  const look = lookOf(theme.name);
+  const fields = buildGroundFields(map, look);
+  const fieldTex = new THREE.DataTexture(fields.data, fields.size, fields.size, THREE.RGBAFormat, THREE.UnsignedByteType);
+  fieldTex.minFilter = fieldTex.magFilter = THREE.LinearFilter;
+  fieldTex.needsUpdate = true;
+  const fx = options.fx ?? new SurfaceFx();
+  setScene(fx, map, sun, fieldTex);
+  fx.uniforms.fxMist.value = options.mist === false ? 0 : MIST_DENSITY * look.mist;
+  const water = buildWater(map, fields, look, fx, sun);
+  if (water) root.add(water.mesh);
+  fx.uniforms.fxCausticAmount.value = water && !look.ice ? 1 : 0;
+
+  /** Materials with a relief (gfx/relief.ts): its maps go on above low quality, in place of the one roughness */
+  const surfaces: { mat: THREE.MeshStandardMaterial; key: SurfaceKey; roughness: number; metalness: number }[] = [];
+  const relief = (mat: THREE.MeshStandardMaterial, key: SurfaceKey) => surfaces.push({ mat, key, roughness: mat.roughness, metalness: mat.metalness });
+
+  const floorMat = fx.add(new THREE.MeshStandardMaterial({ map: floorTexture(theme.floorTexture, theme), roughness: 0.95, vertexColors: ground !== null }), {
+    world: true,
+    floor: true,
+    ...(theme.floorTexture === 'snow' ? { subsurface: 'snow' as const } : {}),
+    ...(ground ? { lanes: { map: groundTexture(map.path), maps: () => surfaceMaps(`ground:${map.path}`), scale: FLOOR_TILE / GROUND_TILE[map.path] } } : {}),
+  });
+  relief(floorMat, `floor:${theme.floorTexture}`);
   for (const geo of floorGeometries(ground, half)) {
     const floor = new THREE.Mesh(geo, floorMat);
     floor.receiveShadow = true;
@@ -160,18 +197,15 @@ export function buildWorld(scene: THREE.Scene, map: MapData, lists: WorldLists, 
     const key = `${surface}:${color}`;
     let mat = materials.get(key);
     if (!mat) {
-      const tex = boxTexture(surface);
       const shiny = surface === 'metal' || surface === 'container';
-      mat = new THREE.MeshStandardMaterial({
+      mat = fx.add(new THREE.MeshStandardMaterial({
         color,
-        map: tex,
-        bumpMap: tex,
-        bumpScale: shiny ? 1.2 : surface === 'plaster' ? 0.3 : 0.8,
+        map: boxTexture(surface),
         roughness: shiny ? 0.55 : 0.85,
         metalness: shiny ? 0.35 : 0,
-      });
+      }), { world: true });
       materials.set(key, mat);
-      bumped.push(mat);
+      relief(mat, `box:${surface}`);
     }
     return mat;
   };
@@ -327,10 +361,12 @@ export function buildWorld(scene: THREE.Scene, map: MapData, lists: WorldLists, 
     const merged = mergeGeometries(geos, false);
     geos.forEach((g) => g.dispose());
     if (!merged) continue;
-    const tex = groundTexture(kind as MapData['patches'][number]['kind']);
-    const mesh = new THREE.Mesh(merged, new THREE.MeshStandardMaterial({
-      map: tex, roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
-    }));
+    const patch = kind as MapData['patches'][number]['kind'];
+    const mat = fx.add(new THREE.MeshStandardMaterial({
+      map: groundTexture(patch), roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+    }), { world: true, floor: true });
+    relief(mat, `ground:${patch}`);
+    const mesh = new THREE.Mesh(merged, mat);
     mesh.receiveShadow = true;
     root.add(mesh);
   }
@@ -338,6 +374,17 @@ export function buildWorld(scene: THREE.Scene, map: MapData, lists: WorldLists, 
   // Models, drawn once props.glb has loaded (their collision is already in place).
   const propsRoot = new THREE.Group();
   root.add(propsRoot);
+  /** This map's own copies of the models' material: one for leaves, one for everything else */
+  const propMaterials = new Map<string, THREE.Material>();
+  const propMaterial = (base: THREE.Material, leafy: boolean) => {
+    const key = `${base.uuid}:${leafy}`;
+    let mat = propMaterials.get(key);
+    if (!mat) {
+      mat = fx.add((base as THREE.MeshStandardMaterial).clone(), { world: true, rim: 0.12, ...(leafy ? { subsurface: 'leaves' as const } : {}) });
+      propMaterials.set(key, mat);
+    }
+    return mat;
+  };
   let disposed = false;
   const addProps = () => {
     if (disposed) return;
@@ -357,7 +404,7 @@ export function buildWorld(scene: THREE.Scene, map: MapData, lists: WorldLists, 
       const parts = propParts(id);
       if (!parts) continue;
       for (const part of parts) {
-        const mesh = new THREE.InstancedMesh(part.geometry, part.material, list.length);
+        const mesh = new THREE.InstancedMesh(part.geometry, propMaterial(part.material, LEAFY.test(id)), list.length);
         mesh.userData.shared = true;
         list.forEach((p, i) => {
           q.setFromAxisAngle(up, (p.rot * Math.PI) / 2);
@@ -439,17 +486,26 @@ export function buildWorld(scene: THREE.Scene, map: MapData, lists: WorldLists, 
 
   const setQuality = (quality: Quality) => {
     const size = SHADOW_SIZE[quality];
+    const level = levelOf(quality);
+    fx.setLevel(level);
+    fx.uniforms.fxShadowScale.value.z = (reach * 2) / size;
+    water?.setLevel(level);
+    water?.setMirrored(quality === 'high');
     if (sun.shadow.mapSize.x !== size) {
       sun.shadow.mapSize.set(size, size);
       // The map is allocated at the old size; drop it so it's rebuilt.
       sun.shadow.map?.dispose();
       sun.shadow.map = null;
     }
-    // Bump mapping costs a few texture reads per pixel on nearly every surface.
-    const bump = quality === 'high';
-    for (const mat of bumped) {
-      if ((mat.bumpMap !== null) === bump) continue;
-      mat.bumpMap = bump ? mat.map : null;
+    for (const { mat, key, roughness, metalness } of surfaces) {
+      const maps = level > 0 ? surfaceMaps(key) : null;
+      if ((mat.normalMap !== null) === (maps !== null)) continue;
+      mat.normalMap = maps?.normal ?? null;
+      mat.roughnessMap = mat.aoMap = maps?.orm ?? null;
+      // Only metal reads the metalness: everything else has none.
+      mat.metalnessMap = maps && metalness > 0 ? maps.orm : null;
+      mat.roughness = maps ? 1 : roughness;
+      mat.metalness = mat.metalnessMap ? 1 : metalness;
       mat.needsUpdate = true;
     }
   };
@@ -467,7 +523,7 @@ export function buildWorld(scene: THREE.Scene, map: MapData, lists: WorldLists, 
     const mats = new Set<THREE.Material>();
     root.traverse((o) => {
       if (o instanceof THREE.InstancedMesh && o.userData.shared) {
-        // The model's geometry and material belong to props.ts; free only the instance data.
+        // The model's geometry belongs to props.ts; free only the instance data (and our materials, below).
         o.dispose();
         return;
       }
@@ -477,34 +533,39 @@ export function buildWorld(scene: THREE.Scene, map: MapData, lists: WorldLists, 
     });
     geometries.forEach((g) => g.dispose());
     mats.forEach((m) => m.dispose());
+    propMaterials.forEach((m) => m.dispose());
+    water?.dispose();
+    fieldTex.dispose();
     sun.shadow.map?.dispose();
   };
 
   const looseProps = map.props.filter((p) => options.looseProps?.has(p.id));
   return {
     colliders, solids, ramps, obstacles, half, ground, shots, spawns, pickupSpots: map.pickupSpots, sky, root, looseProps,
-    groundAt, terrainAt, terrainUnder, blockedBy, setQuality, dispose,
+    sun, fx, groundAt, terrainAt, terrainUnder, blockedBy, setQuality, dispose,
+    animate: (dt) => { fx.uniforms.fxTime.value += dt; },
+    drawMirror: (renderer, from, camera) => water?.drawMirror(renderer, from, camera),
   };
 }
 
-/**
- * Blend a second texture into a floor material along the lanes (the `pathMix` vertex attribute),
- * before the vertex colours tint both.
- */
-function paintLanes(mat: THREE.MeshStandardMaterial, path: THREE.Texture, scale: number): void {
-  mat.onBeforeCompile = (shader) => {
-    shader.uniforms.pathMap = { value: path };
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float pathMix;\nvarying float vPathMix;')
-      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvPathMix = pathMix;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D pathMap;\nvarying float vPathMix;')
-      .replace(
-        '#include <map_fragment>',
-        `#include <map_fragment>\n#ifdef USE_MAP\n  vec4 pathColor = texture2D(pathMap, vMapUv * ${scale.toFixed(3)});\n  diffuseColor.rgb = mix(diffuseColor.rgb, pathColor.rgb, smoothstep(0.3, 0.7, vPathMix));\n#endif`,
-      );
-  };
-  mat.customProgramCacheKey = () => `lanes:${scale}`;
+/** Tell the effects about a map: its sky, its light and what's on the ground. */
+function setScene(fx: SurfaceFx, map: MapData, sun: THREE.DirectionalLight, fields: THREE.Texture): void {
+  const { theme, half } = map;
+  const u = fx.uniforms;
+  u.fxGround.value = fields;
+  u.fxGroundScale.value = 1 / (half * 2);
+  // The same colours as the sky dome (skyTexture)
+  u.fxSkySide.value.set(theme.sky);
+  u.fxSkyUp.value.set(theme.sky).offsetHSL(0.02, 0.06, -0.13);
+  u.fxSkyDown.value.set(theme.hemiGround);
+  const mist = new THREE.Color(theme.sky).lerp(new THREE.Color(0xffffff), 0.12).getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace);
+  u.fxMistColor.value.set(mist.r, mist.g, mist.b);
+  const { camera } = sun.shadow;
+  const toSun = u.fxSunDir.value.copy(sun.position).normalize();
+  u.fxShadowRight.value.set(0, 1, 0).cross(toSun).normalize();
+  u.fxShadowUp.value.crossVectors(toSun, u.fxShadowRight.value);
+  u.fxShadowScale.value.x = 1 / (camera.right - camera.left);
+  u.fxShadowScale.value.y = 1 / (camera.far - camera.near);
 }
 
 /** Floor chunks per side: separate meshes so culling skips most of the hills */

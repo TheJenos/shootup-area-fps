@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { viewFx } from './gfx/surfaceFx';
 import type { GunKind } from '../types';
 
 export * from './gunStats';
@@ -70,7 +71,7 @@ const waiting: { kind: GunKind; group: THREE.Group; firstPerson: boolean }[] = [
 const fpMaterials = new Map<THREE.Material, THREE.Material>();
 const fpMaterial = (m: THREE.Material): THREE.Material => {
   let copy = fpMaterials.get(m);
-  if (!copy) fpMaterials.set(m, (copy = m.clone()));
+  if (!copy) fpMaterials.set(m, (copy = viewFx.add((m as THREE.MeshStandardMaterial).clone(), { rim: 0.3 })));
   return copy;
 };
 

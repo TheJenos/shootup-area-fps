@@ -40,7 +40,7 @@ export const FLOOR_TILE = 4;
 // ---------------------------------------------------------------- noise
 
 /** Small deterministic PRNG so every client draws identical textures. */
-function rng(seed: number): () => number {
+export function rng(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
@@ -60,7 +60,7 @@ const lattice = (() => {
 const smooth = (t: number) => t * t * (3 - 2 * t);
 
 /** Value noise in 0..1 that repeats every `period` units on both axes. */
-function noise(x: number, y: number, period: number): number {
+export function noise(x: number, y: number, period: number): number {
   return noise2(x, y, period, period);
 }
 
@@ -83,7 +83,7 @@ function noise2(x: number, y: number, periodX: number, periodY: number): number 
  * Fractal noise in roughly 0..1. `u`/`v` run 0..1 across the texture and it tiles seamlessly
  * as long as the scales are whole numbers; a different `scaleY` stretches the pattern.
  */
-function fbm(u: number, v: number, scale: number, octaves = 4, scaleY = scale): number {
+export function fbm(u: number, v: number, scale: number, octaves = 4, scaleY = scale): number {
   let sum = 0;
   let amp = 0.5;
   let norm = 0;
@@ -155,7 +155,7 @@ function cached(key: string, make: () => THREE.CanvasTexture): THREE.CanvasTextu
 }
 
 /** Distance (0..0.5) from the nearest edge of a cell `size` wide, for seams and grout. */
-const edgeDistance = (t: number, cells: number) => {
+export const edgeDistance = (t: number, cells: number) => {
   const f = (t * cells) % 1;
   return Math.min(f, 1 - f);
 };

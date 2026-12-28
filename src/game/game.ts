@@ -69,6 +69,7 @@ import { TOUCH } from './device';
 import { StepTracker, type StepEvent } from './footsteps';
 import { hints, type HintId } from './hints';
 import { PERF_DEBUG, perfStats } from './perfStats';
+import { PostPipeline, gameFx, levelOf, viewFx } from './gfx';
 import { DynamicResolution } from './dynamicResolution';
 import type {
   AbilityType, BombRecord, DeployableRecord, GameEvent, GameMode, GameState, GunKind, HordeRecord, InfRecord, MvpInfo, PickupRecord, PlayerState, PlayerStats,
@@ -195,6 +196,8 @@ export const LOW_HEALTH = 0.3;
 const PIXEL_RATIO: Record<Quality, number> = { low: 1, medium: 1.5, high: 1.5 };
 /** Touch screens drop below the quality setting's pixel ratio while frames are slow, down to this */
 const MIN_PIXEL_RATIO = 0.6;
+/** So do computers on high quality, whose effects cost by the pixel, but not this far */
+const MIN_DESKTOP_RATIO = 0.8;
 /** How often to check whether teammates are hidden behind cover (s) */
 const ALLY_SIGHT_INTERVAL = 0.1;
 /** Radians of turn per pixel of finger drag, at sensitivity 1 */
@@ -590,8 +593,8 @@ export class Game {
     this.pendingBlasts = [];
     this.world = buildWorld(this.scene, map, {
       colliders: this.colliders, solids: this.solids, ramps: this.ramps, obstacles: this.obstacles,
-    }, { looseProps: LOOSE_PROPS });
-    if (this.appliedQuality) this.world.setQuality(this.appliedQuality);
+    }, { looseProps: LOOSE_PROPS, fx: gameFx });
+    if (this.appliedQuality) this.setWorldQuality(this.appliedQuality);
     this.physics?.setMap(this.colliders, this.ramps, this.world.ground, this.world.shots);
     this.player?.setTerrain(this.world.terrainAt);
     this.debris.setProps(this.world.looseProps);
@@ -650,17 +653,34 @@ export class Game {
 
   /** Resolution and shadows from the quality setting; applied live when it changes. */
   private appliedQuality: Quality | null = null;
-  /** Touch screens only: scales the pixel ratio below the quality setting's while frames are slow */
+  /** Touch screens and high quality: scales the pixel ratio below the quality setting's while frames are slow */
   private dynamicResolution: DynamicResolution | null = null;
+  /** High quality only: occlusion, lit mist and reflections (gfx/post.ts) */
+  private post: PostPipeline | null = null;
   private applyQuality(): void {
     const quality = settings.get().quality;
     if (quality === this.appliedQuality) return;
     this.appliedQuality = quality;
     const ratio = Math.min(window.devicePixelRatio, PIXEL_RATIO[quality]);
     this.renderer.setPixelRatio(ratio);
-    this.dynamicResolution = this.touch ? new DynamicResolution({ max: ratio, min: MIN_PIXEL_RATIO }) : null;
+    this.dynamicResolution = this.touch ? new DynamicResolution({ max: ratio, min: MIN_PIXEL_RATIO })
+      : quality === 'high' ? new DynamicResolution({ max: ratio, min: MIN_DESKTOP_RATIO }) : null;
     this.renderer.shadowMap.enabled = quality !== 'low';
     this.renderer.shadowMap.needsUpdate = true;
+    this.setWorldQuality(quality);
+    viewFx.setLevel(levelOf(quality));
+    if (quality === 'high') this.post ??= new PostPipeline(this.renderer);
+    else {
+      this.post?.dispose();
+      this.post = null;
+    }
+  }
+
+  private setWorldQuality(quality: Quality): void {
+    // Turning the light's shadows off, not just the renderer's, has three.js recompile everything it falls
+    // on. Shaders left looking for a shadow map that isn't there draw nothing at all: players, guns and
+    // props vanished on switching to low.
+    this.world.sun.castShadow = quality !== 'low';
     this.world.setQuality(quality);
   }
 
@@ -4790,7 +4810,7 @@ export class Game {
     this.timer.update();
     const frameTime = this.timer.getDelta();
     const dt = Math.min(frameTime, 0.05);
-    // Phones: fewer pixels while frames are slow, back up when they're quick again (dynamicResolution.ts).
+    // Phones and high quality: fewer pixels while frames are slow, back up when they're quick again (dynamicResolution.ts).
     const ratio = this.dynamicResolution?.update(frameTime * 1000);
     if (ratio) this.renderer.setPixelRatio(ratio);
     this.update(dt);
@@ -4799,7 +4819,8 @@ export class Game {
     if (PERF_DEBUG) this.renderer.info.autoReset = false;
     this.renderer.info.reset();
     this.renderer.clear();
-    this.renderer.render(this.scene, this.camera);
+    if (this.post) this.post.render(this.scene, this.camera, this.world);
+    else this.renderer.render(this.scene, this.camera);
     if (this.alive && !this.replay && !this.hud.get().scoped) {
       this.renderer.clearDepth();
       this.renderer.render(this.weapon.scene, this.weapon.camera);
@@ -4951,6 +4972,7 @@ export class Game {
     this.updateAllySight(dt);
     this.effects.update(dt);
     this.world.sky.position.copy(this.camera.position);
+    this.world.animate(dt);
     this.updateDamageIndicators();
     this.updateAbilities(dt);
     this.updateMode(dt);
@@ -5552,6 +5574,7 @@ export class Game {
     this.bombField?.dispose();
     this.flagField?.dispose();
     this.world.dispose();
+    this.post?.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
     this.minimap.mount(null);

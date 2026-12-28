@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { viewFx } from './gfx/surfaceFx';
 import { reach, setWorldQuaternion } from './ik';
 
 /*
@@ -94,6 +95,7 @@ export class FpArms {
       mesh.castShadow = false;
       const mat = (mesh.material as THREE.MeshStandardMaterial).clone();
       mat.userData.baseColor = mat.color.clone();
+      viewFx.add(mat, mat.name === 'Skin' ? { subsurface: 'skin', rim: 0.2 } : { rim: 0.25 });
       mesh.material = mat;
       this.materials.push(mat);
     });

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { gameFx } from './gfx/surfaceFx';
 import type { RigidBody } from '#rapier';
 import { GROUP, groups, toQuat, toVec3, type PhysicsWorld } from './physics';
 import { propParts, whenPropsReady } from './props';
@@ -23,6 +24,14 @@ const MAX_CHUNKS = 40;
 /** Rubble lies around this long, then shrinks away (s) */
 const CHUNK_LIFE = 5;
 const CHUNK_SHRINK = 0.6;
+
+/** The models' material with the match's effects, made once and kept (like the models) */
+const looseMaterials = new Map<THREE.Material, THREE.Material>();
+const looseMaterial = (base: THREE.Material): THREE.Material => {
+  let mat = looseMaterials.get(base);
+  if (!mat) looseMaterials.set(base, (mat = gameFx.add((base as THREE.MeshStandardMaterial).clone(), { world: true })));
+  return mat;
+};
 
 const _p = new THREE.Vector3();
 const _q = new THREE.Quaternion();
@@ -81,7 +90,7 @@ export class DebrisField {
       const parts = propParts(id);
       if (!parts) continue;
       const meshes = parts.map((part) => {
-        const mesh = new THREE.InstancedMesh(part.geometry, part.material, list.length);
+        const mesh = new THREE.InstancedMesh(part.geometry, looseMaterial(part.material), list.length);
         mesh.castShadow = mesh.receiveShadow = true;
         // The bodies move: the bounds must cover the whole map, not where the props started.
         mesh.frustumCulled = false;

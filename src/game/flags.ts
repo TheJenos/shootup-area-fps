@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { gameFx } from './gfx/surfaceFx';
 import { FLAG_BASES, TEAMS, TEAM_INFO } from './modes';
 import { boxTexture, hazardTexture, wornMetalTexture } from './textures';
 import type { FlagRecord, Team } from '../types';
@@ -96,9 +97,9 @@ export class FlagField {
       ring.position.set(base.x, 0.1, base.z);
 
       const clothGeo = new THREE.PlaneGeometry(CLOTH_W, CLOTH_H, 12, 4).translate(CLOTH_W / 2, POLE_HEIGHT - CLOTH_H / 2, 0);
-      const clothMat = this.track(new THREE.MeshStandardMaterial({
+      const clothMat = this.track(gameFx.add(new THREE.MeshStandardMaterial({
         color, emissive: color, emissiveIntensity: 0.35, side: THREE.DoubleSide, roughness: 0.8,
-      }));
+      }), { subsurface: 'cloth' }));
       const cloth = new THREE.Mesh(clothGeo, clothMat);
       cloth.castShadow = true;
       const pole = new THREE.Mesh(poleGeo, poleMat);
