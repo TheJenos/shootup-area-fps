@@ -4,6 +4,7 @@
 export const MODELS = {
   items: ['medkit', 'ammo', 'shield', 'speed', 'dash', 'lifesteal', 'cloak', 'scan', 'wall', 'grenade', 'smoke', 'flash', 'molotov', 'turret-head', 'turret-base', 'mine', 'bombcase'],
   cover: ['barrel', 'crate', 'container', 'sandbags', 'pallets'],
+  scenery: ['barrier', 'dumpster', 'planter', 'fence-wood', 'tank'],
   zombies: ['walker', 'brute', 'spitter', 'boss'],
   bodies: ['scout', 'heavy'],
 } as const satisfies Record<string, readonly string[]>;

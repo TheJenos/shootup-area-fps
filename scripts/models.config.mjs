@@ -7,9 +7,31 @@
  * - Things: `size` is the longest side in metres; `turn` (degrees, seen from above) if the front isn't +Z.
  * - Cover (`fill`): stretched to a cube; `to` colours are shades of whatever colour the map gives it.
  *   `shape`: not generated but built by the function of that name in model-shapes.mjs.
+ * - Scenery (`scenery`): the map's props, stretched to the sizes propManifest.ts gives them. `props`: the props a
+ *   raw model stands in for, if not just the one of its own name. `turn` as for things; a model that lies along the
+ *   other side than its prop is turned a quarter by itself. `trunk`: a tree, whose trunk and crown are moved to where
+ *   its collision boxes are. A colour's `part` is what scenery.ts tints it as (Rock, Leaves, Paint; Rest keeps its
+ *   colour): shades of white for the first three.
  * - Bodies: standing in a T-pose, `height` in metres. Each colour belongs to one of the soldier's materials
  *   (`part`), which is what remotePlayer.ts tints.
  */
+
+/** Scenery's colours: `from` are guesses at what the generated pictures come out as, to be tuned once there are any */
+const STONE = [
+  { part: 'Rock', from: '#616263', to: '#ffffff' },
+  { part: 'Rock', from: '#4a4c4d', to: '#e2e1df' },
+  { part: 'Rock', from: '#36373a', to: '#c2c1c0' },
+];
+const LEAVES = [
+  { part: 'Leaves', from: '#62cc62', to: '#ffffff' },
+  { part: 'Leaves', from: '#3fa04c', to: '#e3e9d8' },
+  { part: 'Leaves', from: '#2a7643', to: '#bfcab0' },
+];
+const BARK = [
+  { part: 'Rest', from: '#86563a', to: '#7b5a3e' },
+  { part: 'Rest', from: '#5e3c26', to: '#5f4530' },
+];
+const SAWN = [{ part: 'Rest', from: '#dfb783', to: '#d3b184' }];
 
 export const FILES = {
   items: {
@@ -43,6 +65,54 @@ export const FILES = {
       { id: 'container', shape: true, colors: [{ to: '#ffffff' }, { to: '#e2e2e2' }, { to: '#c4c4c4' }, { to: '#a8a8a8' }] },
       { id: 'sandbags', shape: true, colors: [{ to: '#ffffff' }, { to: '#e8e0d2' }, { to: '#cfc5b3' }] },
       { id: 'pallets', shape: true, colors: [{ to: '#ffffff' }, { to: '#e6dccf' }, { to: '#c0b09c' }, { to: '#4a4038' }] },
+    ],
+  },
+  scenery: {
+    limitKB: 700,
+    scenery: true,
+    models: [
+      { id: 'rock-flat', props: ['rock-a', 'rock-e'], tris: 420, colors: STONE },
+      { id: 'rock-flat2', props: ['rock-c', 'rock-b'], tris: 460, colors: STONE },
+      { id: 'rock-big2', props: ['rock-d', 'rock-f'], tris: 500, colors: STONE },
+      { id: 'rock-tall-c', tris: 400, colors: STONE },
+      { id: 'rock-tall-e', tris: 360, colors: STONE },
+      { id: 'tree-oak', props: ['tree-oak', 'tree-default'], trunk: true, tris: 660, colors: [...LEAVES, ...BARK] },
+      { id: 'tree-fat', props: ['tree-fat', 'tree-detailed'], trunk: true, tris: 620, colors: [...LEAVES, ...BARK] },
+      { id: 'tree-tall', trunk: true, tris: 600, colors: [...LEAVES, ...BARK] },
+      { id: 'tree-pine-tall-a', trunk: true, tris: 640, colors: [...LEAVES, ...BARK] },
+      { id: 'tree-cone', props: ['tree-cone', 'tree-pine-round-c'], trunk: true, tris: 620, colors: [...LEAVES, ...BARK] },
+      { id: 'tree-street', trunk: true, tris: 600, colors: [...LEAVES, ...BARK] },
+      { id: 'bush', props: ['bush', 'bush-small'], tris: 360, colors: LEAVES },
+      { id: 'stump', tris: 360, colors: [...BARK, ...SAWN] },
+      { id: 'log', tris: 460, colors: [...BARK, ...SAWN] },
+      { id: 'log-stack', shape: true, colors: [{ to: '#7b5a3e' }, { to: '#6b4c34' }, { to: '#d3b184' }, { to: '#2c2019' }] },
+      // (Neither team's colour: not red, nor the orange that red is drawn in for the colour-blind)
+      { id: 'barrier', shape: true, colors: [{ to: '#c09c46' }, { to: '#3b3d41' }, { to: '#33363b' }, { to: '#8d7236' }] },
+      {
+        id: 'dumpster',
+        shape: true,
+        colors: [
+          { part: 'Paint', to: '#ffffff' }, { part: 'Paint', to: '#dcdcdc' }, { part: 'Paint', to: '#a8a29a' },
+          { to: '#3b3f45' }, { to: '#4b5057' }, { to: '#232529' }, { to: '#c9c6bc' },
+        ],
+      },
+      {
+        id: 'planter',
+        shape: true,
+        colors: [
+          { part: 'Leaves', to: '#ffffff' }, { part: 'Leaves', to: '#dbe4cc' }, { part: 'Leaves', to: '#b4c3a2' }, { part: 'Leaves', to: '#8fa37e' },
+          { to: '#a39d92' }, { to: '#8f897f' }, { to: '#b9b3a7' },
+        ],
+      },
+      { id: 'fence-wood', shape: true, colors: [{ to: '#a07c55' }, { to: '#8f6c48' }, { to: '#ab8860' }, { to: '#7c5d40' }, { to: '#6b5039' }, { to: '#c4a274' }] },
+      {
+        id: 'tank',
+        shape: true,
+        colors: [
+          { part: 'Paint', to: '#ffffff' }, { part: 'Paint', to: '#e6e6e6' }, { part: 'Paint', to: '#d2d2d2' },
+          { to: '#7c828a' }, { to: '#454a51' }, { to: '#85827a' }, { to: '#66727a' }, { to: '#b3422e' }, { to: '#e3dfd2' },
+        ],
+      },
     ],
   },
   zombies: {

@@ -10,7 +10,7 @@ import type { Outline } from './layout';
 import type { Rng } from './rng';
 import { tPiece, type Symmetry } from './symmetry';
 import type { BoxSurface } from '../textures';
-import type { Ground, MapBox } from './types';
+import type { BoxPart, Ground, MapBox } from './types';
 
 /** What stands outside a map's shape */
 export interface EdgeStyle {
@@ -79,12 +79,12 @@ interface Face { axis: 'x' | 'z'; at: number; from: number; to: number; out: 1 |
 function faceDetails(f: Face, ground: Ground, top: number, style: EdgeStyle, rng: Rng): { boxes: MapBox[]; accents: MapBox[] } {
   const boxes: MapBox[] = [];
   const accents: MapBox[] = [];
-  const along = (from: number, to: number, y: number, h: number, depth: number, color: number, surface: BoxSurface): MapBox => {
+  const along = (from: number, to: number, y: number, h: number, depth: number, color: number, surface: BoxSurface, part: BoxPart): MapBox => {
     const mid = (from + to) / 2;
     const c = f.at + (f.out * depth) / 2;
     return f.axis === 'x'
-      ? { x: q(c), z: q(mid), w: q(depth), d: q(to - from), y: q(y), h: q(h), color, surface }
-      : { x: q(mid), z: q(c), w: q(to - from), d: q(depth), y: q(y), h: q(h), color, surface };
+      ? { x: q(c), z: q(mid), w: q(depth), d: q(to - from), y: q(y), h: q(h), color, surface, part }
+      : { x: q(mid), z: q(c), w: q(to - from), d: q(depth), y: q(y), h: q(h), color, surface, part };
   };
   const groundAt = (a: number, b: number) => (f.axis === 'x'
     ? groundRange(ground, f.at - 0.5, f.at + 0.5, a, b)
@@ -92,16 +92,16 @@ function faceDetails(f: Face, ground: Ground, top: number, style: EdgeStyle, rng
   const span = f.to - f.from;
   const g = groundAt(f.from, f.to);
   if (style.kind === 'buildings') {
-    for (let y = g.hi + 1.3; y + 1.1 < top - 0.8; y += 3.4) boxes.push(along(f.from + 0.6, f.to - 0.6, y, 1.1, 0.12, 0x2a3440, 'metal'));
+    for (let y = g.hi + 1.3; y + 1.1 < top - 0.8; y += 3.4) boxes.push(along(f.from + 0.6, f.to - 0.6, y, 1.1, 0.12, 0x2a3440, 'metal', 'window'));
     if (span >= 4 && rng.chance(0.5)) {
       const at = rng.range(f.from + 1.2, f.to - 1.2);
       const dg = groundAt(at - 0.8, at + 0.8);
-      boxes.push(along(at - 0.8, at + 0.8, Math.max(0, dg.lo - 0.1), dg.hi - Math.max(0, dg.lo - 0.1) + 2.4, 0.16, 0x5a4330, 'planks'));
+      boxes.push(along(at - 0.8, at + 0.8, Math.max(0, dg.lo - 0.1), dg.hi - Math.max(0, dg.lo - 0.1) + 2.4, 0.16, 0x5a4330, 'planks', 'door'));
     }
-    if (rng.chance(0.6) && top - g.hi > 4) accents.push(along(f.from + 0.2, f.to - 0.2, g.hi + 2.75, 0.4, 0.18, TEAM_ACCENT.red, 'concrete'));
+    if (rng.chance(0.6) && top - g.hi > 4) accents.push(along(f.from + 0.2, f.to - 0.2, g.hi + 2.75, 0.4, 0.18, TEAM_ACCENT.red, 'concrete', 'stripe'));
   } else if (span >= 4 && rng.chance(0.35) && top - g.hi > 6) {
     const at = rng.range(f.from + 1, f.to - 1);
-    accents.push(along(at - 0.7, at + 0.7, g.hi + 2, 3.2, 0.15, TEAM_ACCENT.red, 'plaster'));
+    accents.push(along(at - 0.7, at + 0.7, g.hi + 2, 3.2, 0.15, TEAM_ACCENT.red, 'plaster', 'banner'));
   }
   return { boxes, accents };
 }
@@ -143,9 +143,10 @@ export function edgeMasses(o: Outline, ground: Ground, sym: Symmetry | 'none', s
       const top = g.hi + rng.range(style.height[0], style.height[1]) * (style.kind === 'cliffs' ? rng.range(0.8, 1.15) : 1);
       const surface = rng.pick(style.surfaces);
       const color = rng.pick(style.colors);
+      const mass = style.kind === 'cliffs' ? 'cliff' as const : 'building' as const;
       const part: MapBox[] = [{
         x: q(minX + (w * cell) / 2), z: q(minZ + (d * cell) / 2), w: q(w * cell), d: q(d * cell),
-        y: q(Math.max(0, g.lo - 0.3)), h: q(top - Math.max(0, g.lo - 0.3)), color, surface,
+        y: q(Math.max(0, g.lo - 0.3)), h: q(top - Math.max(0, g.lo - 0.3)), color, surface, part: mass,
       }];
       // A tier on top, set back from the sides: a roof storey, or a cliff's second step.
       if (w * d >= 6 && rng.chance(style.kind === 'cliffs' ? 0.6 : 0.35)) {
@@ -155,7 +156,7 @@ export function edgeMasses(o: Outline, ground: Ground, sym: Symmetry | 'none', s
         if (tw > 2 && td > 2) {
           part.push({
             x: q(minX + (w * cell) / 2 + rng.range(-0.5, 0.5)), z: q(minZ + (d * cell) / 2 + rng.range(-0.5, 0.5)), w: q(tw), d: q(td),
-            y: q(top), h: q(rng.range(2, style.kind === 'cliffs' ? 5 : 4)), color: style.kind === 'cliffs' ? color : rng.pick(style.colors), surface,
+            y: q(top), h: q(rng.range(2, style.kind === 'cliffs' ? 5 : 4)), color: style.kind === 'cliffs' ? color : rng.pick(style.colors), surface, part: mass,
           });
         }
       }

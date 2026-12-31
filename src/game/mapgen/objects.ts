@@ -96,17 +96,17 @@ export const crateStack: Kit = (k, x, z, axis) => {
 
 /** Concrete jersey barrier: hides you crouching, shoot over it standing */
 export const lowWall: Kit = (k, x, z, axis) =>
-  ({ boxes: [along(axis, x, z, k.rng.range(2.4, 3.6), 0.7, k.rng.range(1.05, 1.2), 0, 0xb9b6ad, 'concrete')] });
+  ({ boxes: [along(axis, x, z, k.rng.range(2.4, 3.6), 0.7, k.rng.range(1.05, 1.2), 0, 0xb9b6ad, 'concrete', { part: 'low-wall' })] });
 
 export const sandbags: Kit = (k, x, z, axis) =>
   ({ boxes: [along(axis, x, z, k.rng.range(2.4, 3.4), 0.9, 1.1, 0, k.rng.pick([0xa89a72, 0x9c8e66, 0xb3a57c]), 'planks', { step: 'sand', look: 'sandbags' })] });
 
 export const wall: Kit = (k, x, z, axis) =>
-  ({ boxes: [along(axis, x, z, k.rng.range(3.5, 5), 0.8, k.rng.range(2, 2.7), 0, k.color(), k.theme.wallSurface)] });
+  ({ boxes: [along(axis, x, z, k.rng.range(3.5, 5), 0.8, k.rng.range(2, 2.7), 0, k.color(), k.theme.wallSurface, { part: 'wall' })] });
 
 export const pillar: Kit = (k, x, z) => {
   const s = k.rng.range(1.8, 2.4);
-  return { boxes: [box(x, z, s, k.rng.range(3, 4.4), s, 0, k.color(), k.theme.pillarSurface)] };
+  return { boxes: [box(x, z, s, k.rng.range(3, 4.4), s, 0, k.color(), k.theme.pillarSurface, { part: 'pillar' })] };
 };
 
 export const barrels: Kit = (k, x, z) => {
@@ -161,13 +161,13 @@ export function hut(rng: Rng, style: HutStyle, x: number, z: number, axis: 'x' |
   // Walls along x (south and north): doors in them when the hut runs along x.
   const wallX = (zc: number, door: boolean) => {
     const holes = door ? [{ at: q(rng.range(-0.8, 0.8)), width: DOOR.width, bottom: 0, top: DOOR.top }] : [{ at: 0, width: WINDOW.width, bottom: WINDOW.bottom, top: WINDOW.top }];
-    boxes.push(...spans(w, holes).map(([a, b, y0, y1]) => box(x + (a + b) / 2, zc, b - a, y1 - y0, t, y0, color, style.wall)));
+    boxes.push(...spans(w, holes).map(([a, b, y0, y1]) => box(x + (a + b) / 2, zc, b - a, y1 - y0, t, y0, color, style.wall, { part: 'hut' })));
     return holes[0]!;
   };
   const wallZ = (xc: number, door: boolean) => {
     const inner = d - 2 * t;
     const holes = door ? [{ at: q(rng.range(-0.6, 0.6)), width: DOOR.width, bottom: 0, top: DOOR.top }] : [{ at: 0, width: WINDOW.width, bottom: WINDOW.bottom, top: WINDOW.top }];
-    boxes.push(...spans(inner, holes).map(([a, b, y0, y1]) => box(xc, z + (a + b) / 2, t, y1 - y0, b - a, y0, color, style.wall)));
+    boxes.push(...spans(inner, holes).map(([a, b, y0, y1]) => box(xc, z + (a + b) / 2, t, y1 - y0, b - a, y0, color, style.wall, { part: 'hut' })));
     return holes[0]!;
   };
   const doorsAlongZ = axis === 'z';
@@ -175,7 +175,7 @@ export function hut(rng: Rng, style: HutStyle, x: number, z: number, axis: 'x' |
   const nn = wallX(z + d / 2 - t / 2, doorsAlongZ);
   const e = wallZ(x + w / 2 - t / 2, !doorsAlongZ);
   const ww = wallZ(x - w / 2 + t / 2, !doorsAlongZ);
-  boxes.push(box(x, z, w, 0.3, d, H, rng.pick(style.colors), style.roof));
+  boxes.push(box(x, z, w, 0.3, d, H, rng.pick(style.colors), style.roof, { part: 'hut-roof' }));
   const out = 1.4;
   const doors: [number, number][] = doorsAlongZ
     ? [[q(x + s.at), q(z - d / 2 - out)], [q(x + nn.at), q(z + d / 2 + out)]]
@@ -216,26 +216,26 @@ export function landmark(id: LandmarkId, k: KitContext, x: number): Piece {
   switch (id) {
     case 'tower': {
       const s = 3.2;
-      const boxes = [box(0, 0, s, 8, s, 0, c, k.theme.pillarSurface), box(0, 0, s + 0.6, 0.6, s + 0.6, 8, 0x6f6a66, 'concrete')];
+      const boxes = [box(0, 0, s, 8, s, 0, c, k.theme.pillarSurface, { part: 'tower' }), box(0, 0, s + 0.6, 0.6, s + 0.6, 8, 0x6f6a66, 'concrete', { part: 'tower-top' })];
       for (const [bx, bz, w, d] of [[s / 2 + 2, 0, 0.7, 2.4], [-(s / 2 + 2), 0, 0.7, 2.4], [0, s / 2 + 2, 2.4, 0.7], [0, -(s / 2 + 2), 2.4, 0.7]] as const) {
-        boxes.push(box(bx, bz, w, 1.1, d, 0, 0xb9b6ad, 'concrete'));
+        boxes.push(box(bx, bz, w, 1.1, d, 0, 0xb9b6ad, 'concrete', { part: 'low-wall' }));
       }
       return at({ boxes });
     }
     case 'fountain':
       return at({
         boxes: [
-          box(0, 0, 5.5, 0.8, 5.5, 0, 0xb9b6ad, 'concrete', { shape: 'cylinder' }),
-          box(0, 0, 1.4, 2.4, 1.4, 0, 0x9aa3ad, 'concrete', { shape: 'cylinder' }),
-          box(0, 0, 2.8, 0.4, 2.8, 2.4, 0x9aa3ad, 'concrete', { shape: 'cylinder' }),
+          box(0, 0, 5.5, 0.8, 5.5, 0, 0xb9b6ad, 'concrete', { shape: 'cylinder', part: 'basin' }),
+          box(0, 0, 1.4, 2.4, 1.4, 0, 0x9aa3ad, 'concrete', { shape: 'cylinder', part: 'column' }),
+          box(0, 0, 2.8, 0.4, 2.8, 2.4, 0x9aa3ad, 'concrete', { shape: 'cylinder', part: 'bowl' }),
         ],
         patches: [{ x: 0, z: 0, w: 12, d: 12, kind: 'sidewalk', y: 0 }],
       });
     case 'tanks': {
       const color = k.rng.pick([0xc9c9c0, 0x8fbf3f, 0xb9b6ad]);
       const boxes: MapBox[] = [];
-      for (const sx of [1, -1]) for (const sz of [1, -1]) boxes.push(box(sx * 3, sz * 3, 3, 4.6, 3, 0, color, 'metal', { shape: 'cylinder' }));
-      boxes.push(box(0, 0, 2.2, 1.1, 2.2, 0, 0x7d8597, 'metal'));
+      for (const sx of [1, -1]) for (const sz of [1, -1]) boxes.push(box(sx * 3, sz * 3, 3, 4.6, 3, 0, color, 'metal', { shape: 'cylinder', part: 'tank' }));
+      boxes.push(box(0, 0, 2.2, 1.1, 2.2, 0, 0x7d8597, 'metal', { part: 'plinth' }));
       return at({ boxes, patches: [{ x: 0, z: 0, w: 14, d: 14, kind: 'concrete', y: 0 }] });
     }
     case 'stones': {
@@ -246,8 +246,8 @@ export function landmark(id: LandmarkId, k: KitContext, x: number): Piece {
       const boxes: MapBox[] = [];
       const a = 3.2;
       for (const sx of [1, -1]) for (const sz of [1, -1]) {
-        boxes.push(box(sx * a, sz * (a + 1), 2.6, 2.4, 0.8, 0, c, k.theme.wallSurface));
-        boxes.push(box(sx * (a + 1), sz * a, 0.8, 2.4, 2.6, 0, c, k.theme.wallSurface));
+        boxes.push(box(sx * a, sz * (a + 1), 2.6, 2.4, 0.8, 0, c, k.theme.wallSurface, { part: 'ruin' }));
+        boxes.push(box(sx * (a + 1), sz * a, 0.8, 2.4, 2.6, 0, c, k.theme.wallSurface, { part: 'ruin' }));
       }
       return at({ boxes });
     }

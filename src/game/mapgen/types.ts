@@ -21,6 +21,16 @@ export type BoxBlocks = 'all' | 'move' | 'shots';
 
 export type CoverLook = 'crate' | 'barrel' | 'container' | 'sandbags' | 'pallets';
 
+/**
+ * What a plain box is part of, for drawing it as more than a box (game/dress): the masses round the map's
+ * shape and what's on their faces, huts, walls, and the pieces of a centrepiece.
+ */
+export type BoxPart =
+  | 'cliff' | 'building' | 'window' | 'door' | 'stripe' | 'banner'
+  | 'hut' | 'hut-roof'
+  | 'wall' | 'low-wall' | 'pillar'
+  | 'tower' | 'tower-top' | 'basin' | 'column' | 'bowl' | 'tank' | 'plinth' | 'ruin';
+
 export interface MapBox {
   x: number;
   z: number;
@@ -42,6 +52,8 @@ export interface MapBox {
    * the box is all there is to bump into, shoot and share, so it's no part of the map's fingerprint.
    */
   look?: CoverLook;
+  /** What it's part of, for dressing it up (game/dress). Only looks, and no part of the fingerprint, like `look`. */
+  part?: BoxPart;
   /** Not drawn: collision and bullet proxy for a model (MapProp) that supplies the looks */
   visible?: false;
   blocks?: BoxBlocks;

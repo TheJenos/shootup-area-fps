@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { PAINT, groundHeight, groundRange, outsideRects, type CoverLook, type Ground, type MapBox, type MapData, type StepSurface } from './mapgen';
+import { dress } from './dress';
 import type { Quality } from './settings';
 import { overRamp, rampHeightAt, wedgeGeometry, type Ramp } from './ramps';
 import { SpatialGrid } from './spatialGrid';
@@ -9,7 +10,7 @@ import {
   type BoxSurface,
 } from './textures';
 import { hasModel, modelParts, whenModels } from './modelFiles';
-import { propParts, whenPropsReady } from './props';
+import { drawScenery } from './scenery';
 import { buildGroundFields } from './gfx/groundFields';
 import { lookOf } from './gfx/looks';
 import { surfaceMaps, type SurfaceKey } from './gfx/relief';
@@ -105,9 +106,6 @@ const PERIMETER_HEIGHT = 6;
 
 const SHADOW_SIZE: Record<Quality, number> = { low: 512, medium: 2048, high: 3072 };
 
-/** Models with leaves, which light shines through */
-const LEAFY = /^(tree|bush|planter)/;
-
 /** Footsteps on a box's top, from its texture unless the map says otherwise. */
 const stepFor = (b: { surface: BoxSurface; step?: StepSurface }): StepSurface =>
   b.step ?? (b.surface === 'crate' || b.surface === 'planks' ? 'wood' : b.surface === 'grass' ? 'sand' : 'hard');
@@ -122,7 +120,7 @@ const GROUND_STEP: Partial<Record<string, StepSurface>> = { grass: 'sand', dirt:
  * The terrain is drawn in chunks with the floor texture, blended toward the lane paint along the
  * lanes and tinted by slope and shade. Boxes are merged into one mesh per texture and colour (per
  * quarter of the map, so frustum culling still works). Models (map.props) are drawn as InstancedMeshes
- * once props.glb has loaded; their collision is the invisible boxes the generator placed with them.
+ * once their file has loaded (scenery.ts); their collision is the invisible boxes the generator placed with them.
  * Bullets hit the same boxes in the physics world, with `shots` for where they differ from movement.
  *
  * Fills `colliders` (Box3, for movement) and `solids` in place, so code holding on to those arrays
@@ -224,7 +222,22 @@ export function buildWorld(scene: THREE.Scene, map: MapData, lists: WorldLists, 
   const batches = new Map<string, { surface: BoxSurface; color: number; geos: THREE.BufferGeometry[]; look: CoverLook | null }>();
   /** Boxes with a model to be drawn as, by which and by quarter of the map */
   const modelled = new Map<string, { look: CoverLook; boxes: MapBox[] }>();
+  const intoBatch = (surface: BoxSurface, color: number, quarter: string, look: CoverLook | null, geo: THREE.BufferGeometry) => {
+    const key = `${surface}:${color}:${quarter}:${look ?? ''}`;
+    let batch = batches.get(key);
+    if (!batch) {
+      batch = { surface, color, geos: [], look };
+      batches.set(key, batch);
+    }
+    batch.geos.push(geo);
+  };
   const addVisual = (b: MapBox) => {
+    const quarter = `${b.x >= 0 ? 1 : 0}${b.z >= 0 ? 1 : 0}`;
+    const dressed = dress(b, map);
+    if (dressed) {
+      for (const d of dressed) intoBatch(d.surface, d.color, quarter, null, d.geometry);
+      return;
+    }
     const look = b.look && hasModel('cover', b.look) ? b.look : null;
     let geo: THREE.BufferGeometry;
     if (b.shape === 'cylinder') {
@@ -237,19 +250,12 @@ export function buildWorld(scene: THREE.Scene, map: MapData, lists: WorldLists, 
       geo = box;
     }
     geo.translate(b.x, b.y + b.h / 2, b.z);
-    const quarter = `${b.x >= 0 ? 1 : 0}${b.z >= 0 ? 1 : 0}`;
     if (look) {
       const same = modelled.get(look + quarter) ?? { look, boxes: [] };
       same.boxes.push(b);
       modelled.set(look + quarter, same);
     }
-    const key = `${b.surface}:${b.color}:${quarter}:${look ?? ''}`;
-    let batch = batches.get(key);
-    if (!batch) {
-      batch = { surface: b.surface, color: b.color, geos: [], look };
-      batches.set(key, batch);
-    }
-    batch.geos.push(geo);
+    intoBatch(b.surface, b.color, quarter, look, geo);
   };
 
   /** `shotsToo`: bullets stop at it as well (the boundary and `blocks: 'move'` boxes they fly through) */
@@ -384,7 +390,7 @@ export function buildWorld(scene: THREE.Scene, map: MapData, lists: WorldLists, 
     root.add(mesh);
   }
 
-  // Models, drawn once props.glb has loaded (their collision is already in place).
+  // Models, drawn once they have loaded (their collision is already in place).
   const propsRoot = new THREE.Group();
   root.add(propsRoot);
   /** This map's own copies of the models' material: one for leaves, one for everything else */
@@ -399,40 +405,13 @@ export function buildWorld(scene: THREE.Scene, map: MapData, lists: WorldLists, 
     return mat;
   };
   let disposed = false;
-  const addProps = () => {
-    if (disposed) return;
-    const byId = new Map<string, MapData['props']>();
-    for (const p of map.props) {
-      if (options.looseProps?.has(p.id)) continue;
-      const list = byId.get(p.id) ?? [];
-      list.push(p);
-      byId.set(p.id, list);
-    }
-    const m = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const up = new THREE.Vector3(0, 1, 0);
-    const pos = new THREE.Vector3();
-    const scale = new THREE.Vector3();
-    for (const [id, list] of byId) {
-      const parts = propParts(id);
-      if (!parts) continue;
-      for (const part of parts) {
-        const mesh = new THREE.InstancedMesh(part.geometry, propMaterial(part.material, LEAFY.test(id)), list.length);
-        mesh.userData.shared = true;
-        list.forEach((p, i) => {
-          q.setFromAxisAngle(up, (p.rot * Math.PI) / 2);
-          m.compose(pos.set(p.x, p.y, p.z), q, scale.setScalar(p.scale ?? 1));
-          mesh.setMatrixAt(i, m);
-        });
-        mesh.instanceMatrix.needsUpdate = true;
-        mesh.computeBoundingSphere();
-        mesh.castShadow = mesh.receiveShadow = true;
-        propsRoot.add(mesh);
-      }
+  const unsubscribe = drawScenery(map.props.filter((p) => !options.looseProps?.has(p.id)), theme.name, propMaterial, (meshes) => {
+    for (const mesh of meshes) {
+      mesh.userData.shared = true;
+      propsRoot.add(mesh);
     }
     freeze(propsRoot);
-  };
-  const unsubscribe = map.props.length ? whenPropsReady(addProps) : () => {};
+  });
 
   // Crates, barrels and the like: a model stretched to each box, tinted its colour, in place of the plain box.
   // (Made to fill a 1 m cube, long side along x.)
@@ -566,7 +545,7 @@ export function buildWorld(scene: THREE.Scene, map: MapData, lists: WorldLists, 
     const mats = new Set<THREE.Material>();
     root.traverse((o) => {
       if (o instanceof THREE.InstancedMesh && o.userData.shared) {
-        // The model's geometry belongs to props.ts; free only the instance data (and our materials, below).
+        // The model's geometry is shared with other maps; free only the instance data (and our materials, below).
         o.dispose();
         return;
       }
