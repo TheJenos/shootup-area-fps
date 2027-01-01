@@ -4,7 +4,7 @@
 export const MODELS = {
   items: ['medkit', 'ammo', 'shield', 'speed', 'dash', 'lifesteal', 'cloak', 'scan', 'wall', 'grenade', 'smoke', 'flash', 'molotov', 'turret-head', 'turret-base', 'mine', 'bombcase'],
   cover: ['barrel', 'crate', 'container', 'sandbags', 'pallets'],
-  scenery: ['barrier', 'dumpster', 'planter', 'fence-wood', 'tank'],
+  scenery: ['rock-a', 'rock-e', 'rock-c', 'rock-b', 'rock-d', 'rock-f', 'rock-tall-c', 'rock-tall-e', 'tree-oak', 'tree-default', 'tree-fat', 'tree-detailed', 'tree-tall', 'tree-pine-tall-a', 'tree-cone', 'tree-pine-round-c', 'tree-street', 'bush', 'bush-small', 'stump', 'log', 'log-stack', 'barrier', 'dumpster', 'planter', 'fence-wood', 'tank'],
   zombies: ['walker', 'brute', 'spitter', 'boss'],
   bodies: ['scout', 'heavy'],
 } as const satisfies Record<string, readonly string[]>;

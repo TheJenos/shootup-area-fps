@@ -289,7 +289,8 @@ function dumpster({ w, d, h }) {
   loft(0, plan(0.3, x - 0.06, z - 0.06, 0.05), plan(rim, x - 0.045, z - 0.045, 0.05));
   loft(1, plan(rim, x - 0.045, z - 0.045, 0.05), plan(rim + 0.03, x, z, 0.05));
   loft(1, plan(rim + 0.03, x, z, 0.05), plan(lid, x, z, 0.05));
-  poly(1, plan(lid, x, z, 0.05));
+  // (Dark, as only slits of it show between the lids: a light one glitters from afar)
+  poly(DARK, plan(lid, x, z, 0.05));
   for (const s of [1, -1]) {
     // Ribs down the long sides, the pockets it's lifted by on the ends
     for (const at of [-1.2, -0.6, 0, 0.6, 1.2]) block(1, [Math.min(s * (x - 0.075), s * (x - 0.01)), 0.22, at - 0.07], [Math.max(s * (x - 0.075), s * (x - 0.01)), rim, at + 0.07], `${s > 0 ? '-x' : '+x'}+y`);
@@ -297,9 +298,10 @@ function dumpster({ w, d, h }) {
     for (const at of [-0.55, 0.55]) block(DARK, [at - 0.2, 0.72, Math.min(s * (z - 0.02), s * z)], [at + 0.2, 0.86, Math.max(s * (z - 0.02), s * z)], `${s > 0 ? '-z' : '+z'}+x-x+y-y`);
     // Wheels
     for (const at of [-1.08, 1.08]) {
-      const disc = (out) => Array.from({ length: 8 }, (_, i) => [s * out, 0.13 + Math.cos(((i + 0.5) / 8) * Math.PI * 2) * 0.14, at + s * Math.sin(((i + 0.5) / 8) * Math.PI * 2) * 0.14].map((v, k) => (k === 1 ? Math.max(0, v) : v)));
+      const disc = (out, r = 0.14) => Array.from({ length: 8 }, (_, i) => [s * out, 0.13 + Math.cos(((i + 0.5) / 8) * Math.PI * 2) * r, at + s * Math.sin(((i + 0.5) / 8) * Math.PI * 2) * r].map((v, k) => (k === 1 ? Math.max(0, v) : v)));
       loft(DARK, disc(x - 0.1), disc(x - 0.015));
-      poly(LIGHT, disc(x - 0.015));
+      poly(DARK, disc(x - 0.015));
+      poly(LIGHT, disc(x - 0.005, 0.055));
     }
     // Two lids, each with a ridge along it
     const half = z / 2 - 0.02;
@@ -446,8 +448,9 @@ function tank({ w, d, colliders }) {
   const [STEEL, DARK, SLAB, CABINET, RED, LIGHT] = [3, 4, 5, 6, 7, 8];
   const [body, walk, box] = colliders;
   const slab = 0.05;
-  loft(SLAB, plan(0, w / 2, d / 2, 0.3), plan(slab, w / 2 - 0.03, d / 2 - 0.03, 0.3));
-  poly(SLAB, plan(slab, w / 2 - 0.03, d / 2 - 0.03, 0.3));
+  // (Dark: sloping ground covers parts of it, and what's left should pass for shade)
+  loft(DARK, plan(0, w / 2, d / 2, 0.3), plan(slab, w / 2 - 0.03, d / 2 - 0.03, 0.3));
+  poly(DARK, plan(slab, w / 2 - 0.03, d / 2 - 0.03, 0.3));
 
   const [x, z] = [body.w / 2, body.d / 2];
   const at = ([a, b, c]) => [a + body.dx, b, c + body.dz];

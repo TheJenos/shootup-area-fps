@@ -69,7 +69,7 @@ export interface MapBox {
 /** Quarter turns, so transformed copies stay exact */
 export type PropRot = 0 | 1 | 2 | 3;
 
-/** A model from public/models/props.glb (see propManifest.ts). Visual only: its boxes give the collision. */
+/** A model on the map, drawn by scenery.ts (sizes and boxes in propManifest.ts). Visual only: its boxes give the collision. */
 export interface MapProp {
   id: string;
   x: number;

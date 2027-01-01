@@ -6,7 +6,7 @@ import type { MapBox, MapData } from '../mapgen';
 export interface Dressed {
   surface: BoxSurface;
   color: number;
-  /** Not indexed or indexed alike; needs position, normal and uv, like a BoxGeometry */
+  /** Indexed, with position, normal and uv, like a BoxGeometry */
   geometry: THREE.BufferGeometry;
 }
 

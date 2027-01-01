@@ -9,14 +9,17 @@
  *   `shape`: not generated but built by the function of that name in model-shapes.mjs.
  * - Scenery (`scenery`): the map's props, stretched to the sizes propManifest.ts gives them. `props`: the props a
  *   raw model stands in for, if not just the one of its own name. `turn` as for things; a model that lies along the
- *   other side than its prop is turned a quarter by itself. `trunk`: a tree, whose trunk and crown are moved to where
- *   its collision boxes are. A colour's `part` is what scenery.ts tints it as (Rock, Leaves, Paint; Rest keeps its
- *   colour): shades of white for the first three.
+ *   other side than its prop is turned a quarter by itself. `trunk`: a tree: its crown is moved to where its leaves
+ *   stop bullets, and it gets a new trunk about the size of the box that stops you (`branches`: but keeps its
+ *   boughs). `foot`: how much of its height goes into the ground, and `swell` and `lift` (under 1): how much thicker it
+ *   gets and its lower parts rise, for what's slimmer than the box that stops you. `along`: a log, its last colour the
+ *   sawn ends'. A colour's `part` is what scenery.ts tints it as (Rock, Leaves, Paint; Rest keeps its colour): shades
+ *   of white for the first three.
  * - Bodies: standing in a T-pose, `height` in metres. Each colour belongs to one of the soldier's materials
  *   (`part`), which is what remotePlayer.ts tints.
  */
 
-/** Scenery's colours: `from` are guesses at what the generated pictures come out as, to be tuned once there are any */
+/** Scenery's colours: `from` is what the generated pictures came out as, `to` shades of what scenery.ts tints them */
 const STONE = [
   { part: 'Rock', from: '#616263', to: '#ffffff' },
   { part: 'Rock', from: '#4a4c4d', to: '#e2e1df' },
@@ -71,22 +74,22 @@ export const FILES = {
     limitKB: 700,
     scenery: true,
     models: [
-      { id: 'rock-flat', props: ['rock-a', 'rock-e'], tris: 420, colors: STONE },
-      { id: 'rock-flat2', props: ['rock-c', 'rock-b'], tris: 460, colors: STONE },
-      { id: 'rock-big2', props: ['rock-d', 'rock-f'], tris: 500, colors: STONE },
-      { id: 'rock-tall-c', tris: 400, colors: STONE },
-      { id: 'rock-tall-e', tris: 360, colors: STONE },
-      { id: 'tree-oak', props: ['tree-oak', 'tree-default'], trunk: true, tris: 660, colors: [...LEAVES, ...BARK] },
+      { id: 'rock-flat', props: ['rock-a', 'rock-e'], foot: 0.12, tris: 420, colors: STONE },
+      { id: 'rock-flat2', props: ['rock-c', 'rock-b'], foot: 0.3, swell: 0.3, lift: 0.6, tris: 440, colors: STONE },
+      { id: 'rock-big2', props: ['rock-d', 'rock-f'], foot: 0.1, swell: 0.5, lift: 0.7, tris: 480, colors: STONE },
+      { id: 'rock-tall-c', foot: 0.24, swell: 0.55, tris: 380, colors: STONE },
+      { id: 'rock-tall-e', foot: 0.45, swell: 0.34, lift: 0.5, tris: 360, colors: STONE },
+      { id: 'tree-oak', props: ['tree-oak', 'tree-default'], trunk: true, branches: true, tris: 660, colors: [...LEAVES, ...BARK] },
       { id: 'tree-fat', props: ['tree-fat', 'tree-detailed'], trunk: true, tris: 620, colors: [...LEAVES, ...BARK] },
       { id: 'tree-tall', trunk: true, tris: 600, colors: [...LEAVES, ...BARK] },
       { id: 'tree-pine-tall-a', trunk: true, tris: 640, colors: [...LEAVES, ...BARK] },
       { id: 'tree-cone', props: ['tree-cone', 'tree-pine-round-c'], trunk: true, tris: 620, colors: [...LEAVES, ...BARK] },
       { id: 'tree-street', trunk: true, tris: 600, colors: [...LEAVES, ...BARK] },
-      { id: 'bush', props: ['bush', 'bush-small'], tris: 360, colors: LEAVES },
-      { id: 'stump', tris: 360, colors: [...BARK, ...SAWN] },
-      { id: 'log', tris: 460, colors: [...BARK, ...SAWN] },
+      { id: 'bush', props: ['bush', 'bush-small'], foot: 0.15, tris: 360, colors: LEAVES },
+      { id: 'stump', foot: 0.05, swell: 0.35, tris: 340, colors: [...BARK, ...SAWN] },
+      { id: 'log', along: true, foot: 0.08, tris: 460, colors: [...BARK, ...SAWN] },
       { id: 'log-stack', shape: true, colors: [{ to: '#7b5a3e' }, { to: '#6b4c34' }, { to: '#d3b184' }, { to: '#2c2019' }] },
-      // (Neither team's colour: not red, nor the orange that red is drawn in for the colour-blind)
+      // (Neither team's colour: not red, nor the orange that red is drawn in for the colour-blind, as far as the light lets it)
       { id: 'barrier', shape: true, colors: [{ to: '#c09c46' }, { to: '#3b3d41' }, { to: '#33363b' }, { to: '#8d7236' }] },
       {
         id: 'dumpster',

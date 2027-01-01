@@ -8,7 +8,8 @@ import type { SurfaceMaps } from './relief';
  * What the game's materials do beyond three.js's standard one. It adds to MeshStandardMaterial's shader
  * (onBeforeCompile) rather than replacing it, so lights, skinning, instancing and fog stay three.js's.
  *
- *   low     only the mist (it hides things, so everyone gets the same)
+ *   low     only the mist (it hides things, so everyone gets the same) and a little light through leaves, whose
+ *           undersides would be black
  *   medium  + procedural noise, sky reflections by roughness, shade against walls, wet ground, caustics,
  *           light through leaves / skin / snow / cloth, rim light, softened shadows
  *   high    + shadows that soften with distance from what casts them; the mist is left to PostPipeline,
@@ -214,6 +215,11 @@ roughnessFactor = clamp( roughnessFactor, 0.06, 1.0 );
 /** After three.js has added up the direct lights: \`directLight\` is still the sun, already shadowed */
 const DIRECT = /* glsl */ `
 #include <lights_fragment_begin>
+#if FX_LEVEL == 0 && NUM_DIR_LIGHTS > 0 && defined( FX_LEAVES )
+  reflectedLight.directDiffuse += directionalLights[ 0 ].color * diffuseColor.rgb * vec3( 1.25, 1.35, 0.5 ) * RECIPROCAL_PI
+    * smoothstep( 0.0, 0.08, diffuseColor.g - max( diffuseColor.r, diffuseColor.b ) )
+    * saturate( 0.25 - 0.6 * dot( geometryNormal, directionalLights[ 0 ].direction ) ) * 0.5;
+#endif
 #if FX_LEVEL > 0 && NUM_DIR_LIGHTS > 0
 {
   vec3 fxSun = directionalLights[ 0 ].color;

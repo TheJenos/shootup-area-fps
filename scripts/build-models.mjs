@@ -9,8 +9,9 @@
  * Cover is stretched to fill a 1 m cube (long side along x), for world.ts to stretch to each box it stands for.
  * Scenery is stretched to the size its prop has in src/game/propManifest.ts, so the collision boxes there fit it: a
  * node per prop, one primitive per part (what scenery.ts tints: Rock, Leaves, Paint, Rest). Props made from one raw
- * model share its mesh, each node stretching it to its own size.
- * src/game/modelManifest.ts lists what there is; the game draws its plain shapes for the rest.
+ * model share its mesh, each node stretching it to its own size, except trees, which are each fitted to their own boxes.
+ * src/game/modelManifest.ts lists what there is; the game draws its plain shapes for the rest (for scenery, the older
+ * models in props.glb).
  *
  * Run with `npm run build:models`, or `npm run build:models -- items` for one file. Fails if a file or model
  * is over its limit. (--src and --out: other folders, for trying things out.)
@@ -163,6 +164,100 @@ function leafOut(mesh, tags, colors) {
   });
 }
 
+/**
+ * Set into the ground: what's below `foot` (a share of its height) goes. Generated stones narrow toward a ragged
+ * underside, and would look balanced on it.
+ */
+function cutFoot(mesh, tags, foot) {
+  const { min, size } = bounds(mesh.pos);
+  const floor = min[1] + size[1] * foot;
+  const keep = tags.flatMap((_, t) => ([0, 1, 2].some((k) => mesh.pos[mesh.tri[t * 3 + k] * 3 + 1] > floor) ? [t] : []));
+  const pos = mesh.pos.map((v, i) => (i % 3 === 1 ? Math.max(v, floor) : v));
+  return { mesh: compact({ pos, tri: keep.flatMap((t) => mesh.tri.slice(t * 3, t * 3 + 3)) }), tags: keep.map((t) => tags[t]) };
+}
+
+/** Reducing nibbles at the edge that cutFoot left, too: its corners go back down to the ground, so there's no gap to see through */
+function groundEdge(mesh) {
+  const uses = new Map();
+  const sides = [];
+  for (let i = 0; i < mesh.tri.length; i++) {
+    const [a, b] = [mesh.tri[i], mesh.tri[i % 3 === 2 ? i - 2 : i + 1]];
+    const key = a < b ? `${a}:${b}` : `${b}:${a}`;
+    uses.set(key, (uses.get(key) ?? 0) + 1);
+    sides.push([key, a, b]);
+  }
+  const { min, size } = bounds(mesh.pos);
+  const near = (v, share) => mesh.pos[v * 3 + 1] < min[1] + size[1] * share;
+  for (const [key, a, b] of sides) for (const v of [a, b]) if (near(v, 0.06) || (uses.get(key) === 1 && near(v, 0.3))) mesh.pos[v * 3 + 1] = min[1];
+}
+
+/**
+ * No wider, at the height of anyone's eyes, than where they are when leaning against its boxes: they'd be inside it,
+ * where it isn't drawn, and see right through. Narrowed only as much and as high up as it sticks out, smoothly.
+ */
+function keepEyesOut(pos, props, box) {
+  // (The lowest eyes get is 0.85 m, sliding. From well below that, as a side between a wide corner down there and a
+  // narrow one higher up is still wide at eye height.)
+  const LOW = 0.6;
+  // (Players are 0.35 m from their middle to their side, see from a bit in front of their eyes, and rocks are drawn up
+  // to 1.1 times their size. Less than this, and bullets stop in the air beside the taller rocks.)
+  const REACH = 0.22;
+  const LEVELS = 24;
+  const solid = props.filter((p) => p.colliders.some((c) => !c.blocks));
+  if (!solid.length) return pos;
+  const most = Math.min(...solid.flatMap((p) => p.colliders.filter((c) => !c.blocks).flatMap((c) => [(c.w / 2 + REACH) / (p.w / 2), (c.d / 2 + REACH) / (p.d / 2)])));
+  const knee = LOW / Math.max(...solid.map((p) => p.h));
+  for (let round = 0; round < 6; round++) {
+    const { size } = bounds(pos);
+    const level = (y) => (y / size[1]) * LEVELS;
+    const by = [0, 2].map((k) => {
+      const need = new Array(LEVELS + 1).fill(1);
+      for (let i = 0; i < pos.length; i += 3) {
+        if (pos[i + 1] < knee * size[1]) continue;
+        const l = Math.round(level(pos[i + 1]));
+        need[l] = Math.min(need[l], (most * size[k]) / 2 / Math.max(1e-6, Math.abs(pos[i + k])));
+      }
+      // (Fading out over a fifth of its height to either side)
+      return need.map((_, l) => need.reduce((least, v, o) => Math.min(least, v + (Math.abs(o - l) / LEVELS) * ((1 - v) / 0.2)), 1));
+    });
+    if (by.every((list) => list.every((v) => v > 0.995))) return pos;
+    for (let i = 0; i < pos.length; i += 3) {
+      const l = Math.min(level(pos[i + 1]), LEVELS - 1e-6);
+      [0, 2].forEach((k, n) => { pos[i + k] *= THREE.MathUtils.lerp(by[n][Math.floor(l)], by[n][Math.floor(l) + 1], l % 1); });
+    }
+    // (Its foot back out to the sides of the box, in case its widest place was higher up)
+    pos = place(pos, {}, { box });
+  }
+  return pos;
+}
+
+/** A log along x: sawn at both ends, bark all round. By which way each side faces, as shade in its picture passes for darker bark. */
+function barkAlong(mesh, tags, colors) {
+  const last = colors.length - 1;
+  tags.forEach((_, t) => {
+    const [a, b, c] = [0, 1, 2].map((k) => new THREE.Vector3().fromArray(mesh.pos, mesh.tri[t * 3 + k] * 3));
+    const facing = b.clone().sub(a).cross(c.clone().sub(a)).normalize();
+    const round = Math.floor(((Math.atan2(facing.z, facing.y) / Math.PI + 1) / 2) * 11);
+    tags[t] = Math.abs(facing.x) > 0.7 ? last : round % 3 === 1 ? 1 : 0;
+  });
+}
+
+/**
+ * Thicker toward the sides of its box, which stay where they are: at half the way out, 0.5 ** `swell` of it. For what
+ * is much slimmer than the box that stops you, and would seem to stop bullets in the air beside it. `lift` does the
+ * same for its height: its lower parts rise.
+ */
+function swellOut(pos, swell = 1, lift = 1) {
+  const { min, size } = bounds(pos);
+  const mid = [min[0] + size[0] / 2, 0, min[2] + size[2] / 2];
+  for (let i = 0; i < pos.length; i += 3) {
+    pos[i + 1] = min[1] + size[1] * ((pos[i + 1] - min[1]) / size[1]) ** lift;
+    const out = Math.hypot((pos[i] - mid[0]) / size[0], (pos[i + 2] - mid[2]) / size[2]) * 2;
+    if (out < 1e-4 || out >= 1) continue;
+    for (const k of [0, 2]) pos[i + k] = mid[k] + (pos[i + k] - mid[k]) * out ** (swell - 1);
+  }
+}
+
 /** Turned, sized and stood on the ground at the origin. `box`: stretched to this size, instead of keeping its shape. */
 function place(pos, model, { bodies, fill, box = fill && [1, 1, 1] }) {
   const turn = ((model.turn ?? 0) + (bodies ? 180 : 0)) * (Math.PI / 180);
@@ -211,21 +306,69 @@ function measureTree(id, mesh, leafy) {
 }
 
 /**
- * Moves a tree onto its collision boxes: the underside of its crown to `crown`, its trunk over the middle and
- * `trunk` thick. The change fades out in the first metre of the crown, where the leaves hide it.
+ * A tree with a new trunk, six-sided and a little wider at the ground: reducing leaves the generated ones as blades and
+ * spikes. The old one goes, and the leaves that met it are pulled in to the new one; what its picture passed for bark
+ * out under the crown becomes leaves. Or, for a tree with `branches`, it goes only below the crown, and the branches'
+ * lower ends are tucked into the new one.
+ */
+function newTrunk(mesh, tags, colors, leafy, { crown, trunk, branches }) {
+  const corners = (t) => mesh.tri.slice(t * 3, t * 3 + 3);
+  const height = (v) => mesh.pos[v * 3 + 1];
+  const radius = trunk * 0.46;
+  const held = new Set(tags.flatMap((_, t) => (leafy(t) ? corners(t) : [])));
+  const met = new Set(tags.flatMap((_, t) => (leafy(t) ? [] : corners(t).filter((v) => held.has(v) && height(v) < crown + 1))));
+  const pos = [...mesh.pos];
+  let top = crown + 0.3;
+  // Corners out among the leaves, or up in the branches
+  const out = new Set();
+  for (let v = 0; v < pos.length / 3; v++) {
+    const far = Math.hypot(pos[v * 3], pos[v * 3 + 2]);
+    if (branches ? height(v) > crown : held.has(v) && !(met.has(v) && far < trunk * 1.3)) out.add(v);
+    if (out.has(v) || (held.has(v) && !met.has(v))) continue;
+    // (Just inside a side of the trunk, which is nearer its middle than its corners are)
+    const by = Math.min(1, (radius * 0.8) / (far || 1));
+    pos[v * 3] *= by;
+    pos[v * 3 + 2] *= by;
+    if (!held.has(v)) pos[v * 3 + 1] = Math.max(height(v), crown);
+    else top = Math.max(top, height(v));
+  }
+  const keep = tags.flatMap((_, t) => (leafy(t) || corners(t).some((v) => out.has(v)) ? [t] : []));
+  const tri = keep.flatMap(corners);
+  const leaves = colors.flatMap((c, i) => (c.part === 'Leaves' ? [i] : []));
+  const own = keep.map((t) => (leafy(t) || branches ? tags[t] : leaves[leaves.length - 1]));
+  const bark = colors.flatMap((c, i) => (c.part === 'Rest' ? [i] : []));
+  const rings = [[0, trunk * 0.6], [0.3, trunk * 0.52], [branches ? crown + 0.3 : top + 0.25, radius]];
+  const first = pos.length / 3;
+  for (const [y, r] of rings) for (let i = 0; i < 6; i++) pos.push(Math.cos((i / 3) * Math.PI) * r, y, Math.sin((i / 3) * Math.PI) * r);
+  for (let r = 0; r < rings.length - 1; r++) {
+    for (let i = 0; i < 6; i++) {
+      const [a, b] = [first + r * 6 + i, first + r * 6 + ((i + 1) % 6)];
+      tri.push(a, a + 6, b, b, a + 6, b + 6);
+      const tag = bark[i % 3 === 1 ? 1 : 0] ?? bark[0];
+      own.push(tag, tag);
+    }
+  }
+  return { mesh: compact({ pos, tri }), tags: own };
+}
+
+/**
+ * Moves a tree onto its collision boxes: the underside of its crown to `crown`, its trunk over the middle and, if it's
+ * thicker than that, slimmed to `trunk`. The change fades out in the first metre of the crown, where the leaves hide it.
  */
 function fitTree(id, mesh, leafy, { crown, trunk }) {
   const is = measureTree(id, mesh, leafy);
   const top = bounds(mesh.pos).max[1];
+  const slim = Math.min(1, trunk / is.trunk) - 1;
   const pos = [...mesh.pos];
   for (let i = 0; i < pos.length; i += 3) {
-    const [x, was, z] = mesh.pos.slice(i, i + 3);
+    const [x, was, z] = [pos[i] - is.x, pos[i + 1], pos[i + 2] - is.z];
     const y = was < is.crown ? (was / is.crown) * crown : crown + ((was - is.crown) / (top - is.crown)) * (top - crown);
     const k = 1 - THREE.MathUtils.smoothstep(y, crown, crown + 1);
-    const thin = trunk / is.trunk;
-    pos[i] = x + ((x - is.x) * thin - x) * k;
+    // (Only the trunk, not the leaves around it.)
+    const by = 1 + slim * k * (1 - THREE.MathUtils.smoothstep(Math.hypot(x, z), is.trunk * 0.7, is.trunk * 1.4));
+    pos[i] = x * by + is.x * (1 - k);
     pos[i + 1] = y;
-    pos[i + 2] = z + ((z - is.z) * thin - z) * k;
+    pos[i + 2] = z * by + is.z * (1 - k);
   }
   return { ...mesh, pos };
 }
@@ -299,7 +442,8 @@ const SHADES = { Leaves: [0.62, 0, 0.75], Rock: [0.72, 0, 0.45] };
 function addScenery(doc, buffer, scene, model, mesh, tags, material) {
   const partOf = (t) => model.colors[tags[t]].part ?? 'Rest';
   const parts = [...new Set(model.colors.map((c) => c.part ?? 'Rest'))].filter((part) => tags.some((_, t) => partOf(t) === part));
-  const toMesh = (name, { pos, tri }) => {
+  const toMesh = (name, { pos, tri }, own = tags) => {
+    const tags = own;
     const out = doc.createMesh(name);
     for (const part of parts) {
       const only = model.colors.flatMap((c, i) => ((c.part ?? 'Rest') === part ? [i] : []));
@@ -324,11 +468,13 @@ function addScenery(doc, buffer, scene, model, mesh, tags, material) {
       const [trunk, leaves] = [prop.colliders.find((c) => !c.blocks), prop.colliders.find((c) => c.blocks === 'shots')];
       own = { ...mesh, pos: place(mesh.pos, {}, { box }) };
       const was = measureTree(id, own, leafy);
-      own = fitTree(id, own, leafy, { crown: leaves.y - 0.2, trunk: trunk.w * 1.1 });
+      const to = { crown: leaves.y - 0.2, trunk: trunk.w * 1.25, branches: model.branches };
+      const fitted = newTrunk(fitTree(id, own, leafy, to), tags, model.colors, leafy, to);
+      own = fitted.mesh;
       own.pos = place(own.pos, {}, { box });
-      const is = measureTree(id, own, leafy);
+      const is = measureTree(id, own, (t) => model.colors[fitted.tags[t]].part === 'Leaves');
       note = `crown from ${is.crown.toFixed(2)} m (was ${was.crown.toFixed(2)}, stops bullets from ${leaves.y}), trunk ${is.trunk.toFixed(2)} m thick (was ${was.trunk.toFixed(2)}, stops you at ${trunk.w})`;
-      node.setMesh(toMesh(id, own));
+      node.setMesh(toMesh(id, own, fitted.tags));
     } else {
       if (!shared) shared = { mesh: toMesh(model.id, mesh), size: bounds(mesh.pos).size };
       const { size } = shared;
@@ -383,7 +529,8 @@ for (const name of wanted) {
         console.log(`${model.id.padEnd(12)} skipped: no ${path.relative(ROOT, raw)}`);
         continue;
       }
-      const source = await readRaw(raw, model.colors);
+      let source = await readRaw(raw, model.colors);
+      if (model.foot) source = cutFoot(source.mesh, source.tags, model.foot);
       const { size: was } = bounds(source.mesh.pos);
       source.mesh.pos = place(source.mesh.pos, model, how);
       if (prop) {
@@ -393,11 +540,15 @@ for (const name of wanted) {
         stretched = `stretched ${by.map((v) => (v / mean).toFixed(2)).join(' × ')}`;
       }
       if (model.trunk) leafOut(source.mesh, source.tags, model.colors);
+      if (model.swell || model.lift) swellOut(source.mesh.pos, model.swell, model.lift);
       const few = await reduce(source.mesh, source.tags, model.tris);
       mesh = few === source.mesh ? compact(few) : few;
       tags = paint(mesh, source.mesh, source.tags);
       // (Reducing nibbles at the corners: stretched again, it reaches every side of its box.)
       if (how.fill || how.box) mesh.pos = place(mesh.pos, {}, how);
+      if (model.foot) groundEdge(mesh);
+      if (model.along) barkAlong(mesh, tags, model.colors);
+      if (prop && !model.trunk) mesh.pos = keepEyesOut(mesh.pos, (model.props ?? [model.id]).map((id) => PROPS[id]), how.box);
       from = source.mesh.tri.length / 3;
     }
     const count = mesh.tri.length / 3;

@@ -35,10 +35,10 @@ const LEAVES: Record<string, { broad: readonly number[]; pine: readonly number[]
   'Toxic Works': { broad: [0x86a03e, 0x95a848, 0x748f3c], pine: [0x64803e, 0x708a42] },
 };
 
-/** Paint, by what it's on */
+/** Paint, by what it's on. Nothing near red or orange, the red team's colours: at dusk, it would hide them. */
 const PAINT: Record<string, readonly number[]> = {
-  dumpster: [0x5f7a5c, 0x54708a, 0x9a6248],
-  tank: [0xc8c2b0, 0x8fa08c, 0xb98f52],
+  dumpster: [0x5f7a5c, 0x54708a, 0x8a8064],
+  tank: [0xc8c2b0, 0x8fa08c, 0x8f9aa0],
 };
 
 /** A number from 0 up to 1 out of where something stands. `salt`: another one for the same place. */

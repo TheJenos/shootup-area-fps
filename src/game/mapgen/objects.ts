@@ -1,5 +1,5 @@
 /**
- * What maps are filled with: cover, models (props.glb), huts and the middle's centrepiece. Every
+ * What maps are filled with: cover, models (propManifest.ts), huts and the middle's centrepiece. Every
  * kit builds a Piece standing on y = 0 around a point; fill.ts sets it on the ground.
  *
  * Sizes follow the player (playerDims.ts): 0.7 m wide, 1.75 m tall, steps up 0.7 m, jumps about

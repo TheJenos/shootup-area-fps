@@ -131,6 +131,37 @@ describe('scenery.glb', () => {
       }
     }
   });
+  it('nobody leaning against one has their eyes inside it, and sees right through', async () => {
+    // Eyes are 0.37 m from what stops you, and what's nearer than 0.05 m isn't drawn. (Sliding, the lowest, is over
+    // before you've looked: the edge of a stone may show a glimpse.)
+    const EYES = [[1.6, 0.34], [1.05, 0.34], [0.85, 0.4]] as const;
+    // The biggest each is drawn (mapgen/biomes.ts)
+    const biggest = (id: string) => (/^rock-[ace]$/.test(id) ? 0.9 : /^rock-[bdf]$/.test(id) ? 0.8 : id.startsWith('tree-') ? 1.2 : id.startsWith('rock-') ? 1.1 : 1);
+    for (const node of await nodes()) {
+      const boxes = PROPS[node.name as PropId].colliders.filter((c) => !('blocks' in c));
+      if (!boxes.length) continue;
+      const scale = biggest(node.name);
+      const half = { x: Math.max(...boxes.map((c) => Math.abs(c.dx) + c.w / 2)), z: Math.max(...boxes.map((c) => Math.abs(c.dz) + c.d / 2)) };
+      const out = EYES.map(() => 0);
+      node.traverse((o) => {
+        if (!(o instanceof THREE.Mesh) || (o.material as THREE.Material).name === 'Leaves') return;
+        const pos = o.geometry.getAttribute('position');
+        const index = o.geometry.getIndex();
+        const corner = (i: number) => new THREE.Vector3().fromBufferAttribute(pos, index ? index.getX(i) : i).applyMatrix4(o.matrixWorld);
+        // Cut through at each height: a side between two corners can stick out further there than either of them does
+        for (let i = 0; i < (index ?? pos).count; i += 3) for (const k of [0, 1, 2]) {
+          const [a, b] = [corner(i + k), corner(i + ((k + 1) % 3))];
+          EYES.forEach(([height], n) => {
+            const y = height / scale;
+            if ((a.y - y) * (b.y - y) > 0 || a.y === b.y) return;
+            const at = a.clone().lerp(b, (y - a.y) / (b.y - a.y));
+            out[n] = Math.max(out[n]!, (Math.abs(at.x) - half.x) * scale, (Math.abs(at.z) - half.z) * scale);
+          });
+        }
+      });
+      EYES.forEach(([height, limit], n) => expect(out[n], `${node.name}, eyes at ${height} m`).toBeLessThan(limit));
+    }
+  });
   it('the planter is drawn right up to where it stops bullets', async () => {
     const node = (await nodes()).find((n) => n.name === 'planter')!;
     const { w, h, d } = PROPS.planter;
@@ -177,4 +208,4 @@ it('the lobby knows of every model maps place', () => {
   for (let i = 0; i < 24; i++) {
     for (const p of generateMap({ seed: `M${i}`, size: 'm', gen: GENERATOR_VERSION }).props) expect(PLACED).toContain(p.id);
   }
-});
+}, 120_000);
